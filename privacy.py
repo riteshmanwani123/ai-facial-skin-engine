@@ -60,7 +60,8 @@ BAND_DOWN = 0.14
 SCORE_THRESHOLD = 0.35   # deliberately permissive: a false positive paints a harmless extra patch,
                          # a false negative leaves an eye visible
 DETECT_MAX_SIDE = 640      # measured on 160 real faces: same detection rate as 960 px, ~6x faster (matters on small hosts)
-INPAINT_MAX_SIDE = 640   # analysis-copy inpainting runs at this size (see neutralize)
+INPAINT_MAX_SIDE = 320   # analysis-copy inpainting runs at this size (see neutralize). Measured on 69 real faces vs 640: 7.6x faster
+                         # (224 -> 29 ms), same skin-type / acne-grade change rates, mean severity shift 0.262 -> 0.278 on the 0-5 scale
 
 _lock = threading.Lock()
 _detector = None
