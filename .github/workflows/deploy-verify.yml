@@ -51,7 +51,9 @@ jobs:
           done
 
       - name: Full client flow on the live site
-        run: python3 tools/live_probe.py --base "$LIVE_BASE" --mode full --wait 180
+        run: |
+          python3 -m pip install --quiet pillow     # enables the pixel check that the stored photos have black eyes
+          python3 tools/live_probe.py --base "$LIVE_BASE" --mode full --wait 180
         env:
           CLARITY_PROBE_DOCTOR: ${{ secrets.CLARITY_PROBE_DOCTOR }}
           CLARITY_PROBE_ADMIN: ${{ secrets.CLARITY_PROBE_ADMIN }}

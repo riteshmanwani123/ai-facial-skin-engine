@@ -77,6 +77,11 @@ class MLService:
         threading.Thread(target=self._bootstrap, name="ml-bootstrap", daemon=True).start()
 
     def _bootstrap(self):
+        try:                                    # build the eye detector now so the first patient's scan does not pay for it
+            import privacy
+            privacy._get_detector()
+        except Exception as e:
+            print(f"[ml_service] eye detector warm-up skipped: {e}")
         self._load_specialist_models()          # independent of the main model: a failed DINOv2 load must not drop these too
         self.ensure_loaded()
 

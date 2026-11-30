@@ -243,6 +243,7 @@ class Probe:
                    json.dumps(scan.get("views")))
         # Honest accounting of which engine produced the result — visible in the log so a degraded backend is never silent.
         print(f"         engine: model_version={scan.get('model_version')}  ({'CV-only fallback' if 'cv' in str(scan.get('model_version')) else 'trained model'})")
+        print(f"         scan time: {took:.1f}s  server stages: {json.dumps((scan.get('diagnostics') or {}).get('timings_ms'))}")
         self.photo_checks(pat, scan["scan_id"], "patient")
         s, again, _ = pat.call("POST", "/api/analyze", body)
         self.check("a second scan before the consultation is refused", s == 403, f"HTTP {s}")

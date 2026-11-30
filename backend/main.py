@@ -40,6 +40,7 @@ from dermatology_rules import generate_skincare_routine, DOCTOR_NETWORK
 import consultation_ai
 import dr_tanya_products
 import auth
+import runtime_tuning
 import privacy
 import intake as intake_mod
 import scheduling
@@ -62,6 +63,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+runtime_tuning.apply()          # before any image/model work: right-size thread pools for small containers
 ml = MLService()
 
 

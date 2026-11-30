@@ -68,6 +68,9 @@ jobs:
           nohup python -m uvicorn backend.main:app --host 127.0.0.1 --port 8010 > backend.log 2>&1 &
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:8010/health && break; sleep 2; done
           curl -sf http://127.0.0.1:8010/health
+          # let the AI model finish loading in the background so the flow below is tested on the same engine as production
+          for i in $(seq 1 90); do curl -s http://127.0.0.1:8010/health | grep -q '"model_loading":false' && break; sleep 2; done
+          curl -s http://127.0.0.1:8010/health; echo
 
       - name: Start the frontend (production build)
         working-directory: frontend
