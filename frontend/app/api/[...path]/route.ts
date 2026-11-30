@@ -445,14 +445,15 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
   const { path: pathSegments } = await params;
   const subPath = pathSegments.join("/");
 
-  // For consultations list, consultation detail, me/journey, products, auth/me, and health, let dedicated handlers manage merging/fallback
+  // For consultations list, consultation detail, me/journey, products, auth/me, health, and schedule, let dedicated handlers manage merging/fallback
   if (
     subPath !== "consultations" &&
     !subPath.startsWith("consultations/") &&
     subPath !== "me/journey" &&
     subPath !== "products" &&
     subPath !== "auth/me" &&
-    subPath !== "health"
+    subPath !== "health" &&
+    !subPath.startsWith("schedule")
   ) {
     const proxied = await forwardToBackend(req, `/api/${subPath}`);
     if (proxied) return proxied;
@@ -542,11 +543,15 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
   }
 
   if (subPath === "schedule/week") {
+    const proxied = await forwardToBackend(req, `/api/${subPath}`);
+    if (proxied && proxied.status === 200) return proxied;
     const dateParam = req.nextUrl.searchParams.get("date");
     return NextResponse.json(generateScheduleWeek(dateParam));
   }
 
   if (subPath === "schedule/config") {
+    const proxied = await forwardToBackend(req, `/api/${subPath}`);
+    if (proxied && proxied.status === 200) return proxied;
     return NextResponse.json({
       timezone: "Asia/Kolkata",
       tz_label: "IST (India Standard Time)",
