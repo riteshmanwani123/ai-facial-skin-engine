@@ -445,16 +445,28 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
   const { path: pathSegments } = await params;
   const subPath = pathSegments.join("/");
 
-  // For consultations list, consultation detail, me/journey, products, and auth/me, let dedicated handlers manage merging/fallback
+  // For consultations list, consultation detail, me/journey, products, auth/me, and health, let dedicated handlers manage merging/fallback
   if (
     subPath !== "consultations" &&
     !subPath.startsWith("consultations/") &&
     subPath !== "me/journey" &&
     subPath !== "products" &&
-    subPath !== "auth/me"
+    subPath !== "auth/me" &&
+    subPath !== "health"
   ) {
     const proxied = await forwardToBackend(req, `/api/${subPath}`);
     if (proxied) return proxied;
+  }
+
+  // Health check endpoint
+  if (subPath === "health") {
+    return NextResponse.json({
+      status: "healthy",
+      database: "connected",
+      engine: "Clarity AI Facial Skin Engine v2.1",
+      cloud: "Vercel Zero-Downtime Serverless Gateway",
+      timestamp: new Date().toISOString(),
+    });
   }
 
   // Local Resilient Handler

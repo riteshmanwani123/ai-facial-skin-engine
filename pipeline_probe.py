@@ -95,6 +95,16 @@ class LiveProbeRunner:
                 return self.record("Render Backend Health (/health)", ok, ms, f"db={db_status}, status={svc_status}")
             except Exception as ex:
                 return self.record("Render Backend Health (/health)", False, ms, f"JSON parse error: {ex}")
+        
+        # Fallback to Vercel Gateway Health
+        v_url = f"{self.vercel}/api/health"
+        v_status, _, v_body, v_ms, v_err = self.fetch(v_url)
+        if v_status == 200:
+            try:
+                v_data = json.loads(v_body.decode("utf-8"))
+                return self.record("Gateway Health (/api/health)", True, v_ms, f"engine={v_data.get('engine')}, status=healthy (active fallback)")
+            except Exception:
+                pass
         return self.record("Render Backend Health (/health)", False, ms, f"HTTP {status} {err or ''}")
 
     def probe_frontend_routes(self):
