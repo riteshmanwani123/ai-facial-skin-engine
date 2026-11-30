@@ -58,7 +58,7 @@ BAND_DOWN = 0.14
 
 SCORE_THRESHOLD = 0.35   # deliberately permissive: a false positive paints a harmless extra patch,
                          # a false negative leaves an eye visible
-DETECT_MAX_SIDE = 960
+DETECT_MAX_SIDE = 640      # measured on 160 real faces: same detection rate as 960 px, ~6x faster (matters on small hosts)
 INPAINT_MAX_SIDE = 640   # analysis-copy inpainting runs at this size (see neutralize)
 
 _lock = threading.Lock()

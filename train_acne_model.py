@@ -51,11 +51,7 @@ IMAGENET_MEAN = [0.485, 0.456, 0.406]
 IMAGENET_STD = [0.229, 0.224, 0.225]
 IMG_SIZE = 224
 
-transform_eval = transforms.Compose([
-    transforms.Resize((IMG_SIZE, IMG_SIZE)),
-    transforms.ToTensor(),
-    transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD),
-])
+from acne_model import AcneSeverityModel, transform_eval   # noqa: E402  (shared with the API server)
 
 transform_train = transforms.Compose([
     transforms.RandomResizedCrop(IMG_SIZE, scale=(0.75, 1.0), ratio=(0.9, 1.11)),
@@ -87,21 +83,6 @@ class AcneDataset(Dataset):
     def __getitem__(self, i):
         img = Image.open(self.paths[i]).convert("RGB")
         return self.transform(img), self.levels[i], self.log_counts[i]
-
-
-class AcneSeverityModel(nn.Module):
-    def __init__(self, n_levels=4, dropout=0.3):
-        super().__init__()
-        backbone = efficientnet_b0(weights=EfficientNet_B0_Weights.IMAGENET1K_V1)
-        self.features = backbone.features
-        self.pool = backbone.avgpool
-        feat_dim = backbone.classifier[1].in_features  # 1280
-        self.severity_head = nn.Sequential(nn.Dropout(dropout), nn.Linear(feat_dim, n_levels))
-        self.count_head = nn.Sequential(nn.Dropout(dropout), nn.Linear(feat_dim, 1))
-
-    def forward(self, x):
-        h = torch.flatten(self.pool(self.features(x)), 1)
-        return {"severity_logits": self.severity_head(h), "log_count": self.count_head(h).squeeze(-1), "embedding": h}
 
 
 def balanced_sampler(levels):

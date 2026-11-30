@@ -220,6 +220,14 @@ CREATE TABLE IF NOT EXISTS followups (
     UNIQUE (consultation_id, day)
 );
 
+-- Server-side secrets that must survive restarts and be shared by every instance (e.g. the session-signing key when
+-- CLARITY_JWT_SECRET is not set). A free-tier host wipes its disk on every restart; the database does not.
+CREATE TABLE IF NOT EXISTS app_secrets (
+    name       TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
 -- Time the clinic (doctor_id NULL) or one doctor cannot take bookings: holidays, leave, training.
 CREATE TABLE IF NOT EXISTS schedule_blocks (
     id          TEXT PRIMARY KEY,
@@ -292,6 +300,17 @@ def init_db():
     except Exception as e:
         print(f"[database] Note: database initialization skipped or pending: {e}")
         return False
+
+
+def get_or_create_app_secret(name, nbytes=32):
+    """A random secret stored once in the database and shared by all instances. Safe to call concurrently:
+    whoever inserts first wins and everyone reads the same value back."""
+    import secrets
+    with connect() as c:
+        c.execute("CREATE TABLE IF NOT EXISTS app_secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL, created_at TEXT NOT NULL)")
+        c.execute("INSERT INTO app_secrets(name, value, created_at) VALUES (%s,%s,%s) ON CONFLICT (name) DO NOTHING",
+                  (name, secrets.token_hex(nbytes), now()))
+        return c.execute("SELECT value FROM app_secrets WHERE name = %s", (name,)).fetchone()["value"]
 
 
 def is_healthy():
@@ -481,18 +500,27 @@ def list_patients(search=None, limit=200):
 
 
 def delete_patient(pid, actor="system", delete_images=True):
-    """Right-to-erasure: removes the patient, their scans, annotations and images."""
+    """Right-to-erasure: removes the patient, their login, consultations (with appointments and check-ins), scans,
+    annotations and images. Order matters: consultations reference scans, so they go first."""
     with connect() as c:
         rows = c.execute("SELECT image_path FROM scans WHERE patient_id = %s", (pid,)).fetchall()
         rows += c.execute("SELECT v.image_path FROM scan_views v JOIN scans s ON s.id = v.scan_id"
                           " WHERE s.patient_id = %s", (pid,)).fetchall()
+        n_con = c.execute("DELETE FROM consultations WHERE patient_id = %s", (pid,)).rowcount   # cascades appointments + followups
+        c.execute("DELETE FROM users WHERE patient_id = %s AND role = 'patient'", (pid,))
         c.execute("DELETE FROM scans WHERE patient_id = %s", (pid,))
         c.execute("DELETE FROM patients WHERE id = %s", (pid,))
-        audit("delete", "patient", pid, actor, {"scans_removed": len(rows)}, conn=c)
+        audit("delete", "patient", pid, actor, {"scans_removed": len(rows), "consultations_removed": n_con}, conn=c)
     if delete_images:
         for r in rows:
-            storage.delete_image(r["image_path"])
-        storage.delete_owner_folder(pid)
+            try:
+                storage.delete_image(r["image_path"])
+            except Exception:
+                pass                    # a missing file must never block erasure
+        try:
+            storage.delete_owner_folder(pid)
+        except Exception:
+            pass
 
 
 # -------------------------------------------------------------------- scans

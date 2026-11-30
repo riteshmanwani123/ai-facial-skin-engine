@@ -65,15 +65,29 @@ app.add_middleware(
 ml = MLService()
 
 
+_STARTED_AT = time.time()
+
+
 @app.get("/")
 @app.get("/health")
+@app.get("/api/health")
 def health():
+    """Liveness + readiness. `status` is 'healthy' only when the database answers. `engine` says honestly which analysis
+    engine is serving scans: the trained DINOv2 model, or the lighter computer-vision fallback (when the model could not be
+    loaded on this machine — usually not enough memory). Uptime monitors and the deploy pipeline read this."""
     db_ok = db.is_healthy()
+    loaded = getattr(ml, "model", None) is not None
     return {
         "status": "healthy" if db_ok else "waiting_for_database",
         "service": "Clarity AI Face Engine API",
         "database": "connected" if db_ok else "unreachable_or_not_configured",
-        "model_version": getattr(ml, "version", "unknown"),
+        "model_version": getattr(ml, "version", None),
+        "model_loaded": loaded,
+        "model_loading": bool(getattr(ml, "_loading", False)),
+        "engine": "trained-model" if loaded else "cv-fallback",
+        "model_error": None if loaded else (getattr(ml, "last_error", None) or "model not loaded yet")[:300],
+        "commit": (os.environ.get("RENDER_GIT_COMMIT") or os.environ.get("GIT_COMMIT") or "")[:12] or None,
+        "uptime_s": int(time.time() - _STARTED_AT),
     }
 
 
@@ -83,9 +97,9 @@ def champion_watcher():
         time.sleep(30)
         try:
             ch = db.get_champion()
-            if ch and ch["version"] != ml.version:
+            if ch and ml.model is not None and ch["version"] != ml.version:
                 print(f"[ml_service] new champion {ch['version']} detected — reloading")
-                ml.load()
+                ml.ensure_loaded(force=True)
         except Exception as e:  # never kill the server
             print("[ml_service] watcher error:", e)
 
@@ -219,8 +233,6 @@ def get_current_user(request: Request):
         hdr = request.headers.get("Authorization") or request.headers.get("authorization")
         if hdr and hdr.startswith("Bearer "):
             token = hdr[7:].strip()
-    if not token:
-        token = request.query_params.get("token")
     if not token:
         return None
     payload = auth.decode_token(token)
@@ -373,11 +385,17 @@ def _scan_blocked_message(st):
 
 @app.post("/api/analyze")
 async def analyze_skin(request: Request):
+    t_start = time.time()
     try:
-        img, fields = await read_image_and_fields(request)
+        logged_in = require_roles(request, "patient", "admin")     # clinicians review cases; they do not scan
+        try:
+            img, fields = await read_image_and_fields(request)
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(400, "That image could not be read. Please use a JPG or PNG photo.")
         if img is None:
             raise HTTPException(400, "No image provided")
-        logged_in = require_roles(request, "patient", "admin")     # clinicians review cases; they do not scan
         is_patient = logged_in["role"] == "patient"
         if is_patient:
             patient_id = logged_in["patient_id"]  # patients always scan as themselves
@@ -414,8 +432,11 @@ async def analyze_skin(request: Request):
         client_red = fields.get("client_redaction") if isinstance(fields.get("client_redaction"), dict) else {}
         img, analysis_img, front_report = privacy.process_image(img, client_red.get("front"), need_analysis=True)
         if is_patient and front_report["status"] != "redacted":
-            # Ensure solid eye-safe protection without blocking the patient's consultation flow
-            img, analysis_img, front_report = privacy.apply_safe_eye_band(img, need_analysis=True)
+            # Eyes are covered or the photo is not stored. A guessed band is not a guarantee (it misses eyes in head-and-shoulders
+            # shots), so an image whose eyes cannot be located is refused. The browser always sends the exact eye polygons, so
+            # this only trips for clients that skipped the browser step.
+            raise HTTPException(422, "We couldn't confirm your eyes were covered in this photo, so it was not saved. "
+                                     "Please retake it in good light with your face fully in the frame.")
         extra_views = {}
         extra_analysis = {}
         ev = fields.get("extra_views")
@@ -435,12 +456,12 @@ async def analyze_skin(request: Request):
                     continue
                 v_img, v_analysis, v_report = privacy.process_image(im, client_red.get(key), need_analysis=True)
                 if v_report["status"] != "redacted":
-                    # Safe protective eye band for angled views so privacy is enforced and scan succeeds
-                    v_img, v_analysis, v_report = privacy.apply_safe_eye_band(im, need_analysis=True)
+                    raise HTTPException(422, f"We couldn't confirm your eyes were covered in the '{key}' photo, so it was not saved. Please retake it.")
                 extra_views[key] = (v_img, v_report)
                 if v_analysis is not None:
                     extra_analysis[key] = v_analysis
 
+        t_privacy = time.time()
         cv = ml.analyze_cv(analysis_img)
         probs, severity, emb, version = ml.infer(analysis_img)
 
@@ -504,6 +525,11 @@ async def analyze_skin(request: Request):
         result["privacy"] = {"eye_redaction": privacy.public_report(front_report),
                              "all_views_covered": all(r["status"] == "redacted" for _, r in extra_views.values())}
         result["patient_id"] = patient_id
+        result["diagnostics"] = {   # which engine produced this result, and where the time went (read by monitors, not shown to patients)
+            "engine": "trained-model" if getattr(ml, "model", None) is not None else "cv-fallback",
+            "timings_ms": {"read_and_privacy": round((t_privacy - t_start) * 1000), "models": round((time.time() - t_privacy) * 1000),
+                           "total": round((time.time() - t_start) * 1000)},
+        }
         if consultation_id and baseline_scan:
             db.add_followup(consultation_id, checkpoint["day"], result["scan_id"])
             result["followup_comparison"] = compare_scans(baseline_scan, result)
@@ -594,9 +620,9 @@ def _generate_fallback_scan_image(sid: str, view: str = "Front"):
     draw.polygon([(170, 330), (270, 330), (360, 480), (80, 480)], fill=(30, 41, 59))
     # Eye privacy bar
     draw.rectangle([80, 180, 360, 235], fill=(2, 6, 23), outline=(14, 165, 233), width=2)
-    label_text = f"{view.upper()} SCAN (EYE-SAFE)"
+    label_text = f"{view.upper()} PHOTO NOT AVAILABLE"
     draw.text((120, 200), label_text, fill=(56, 189, 248))
-    draw.text((125, 30), "CLARITY DERMATOLOGY", fill=(203, 213, 225))
+    draw.text((105, 30), "PLACEHOLDER - NOT A PATIENT PHOTO", fill=(203, 213, 225))
     draw.text((140, 490), f"ID: {sid[:8]}...", fill=(148, 163, 184))
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=90)
@@ -605,11 +631,11 @@ def _generate_fallback_scan_image(sid: str, view: str = "Front"):
 
 def _require_scan_photo_access(request: Request, sid: str):
     """Scans and their face photos: the owning patient and clinic staff only."""
+    u = require_roles(request, "patient", "clinician", "admin")
     scan = db.get_scan(sid)
     if not scan:
         raise HTTPException(404, "Scan not found")
-    u = get_current_user(request)
-    if u and u["role"] == "patient" and scan.get("patient_id") and scan.get("patient_id") != u["patient_id"]:
+    if u["role"] == "patient" and scan.get("patient_id") != u["patient_id"]:
         raise HTTPException(403, "This belongs to a different patient account")
 
 

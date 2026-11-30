@@ -15,6 +15,7 @@ mirrors the Engine class previously inlined in server.py.
 """
 import os
 import threading
+import time
 
 import torch
 
@@ -33,6 +34,25 @@ SUN_DAMAGE_MODEL_PATH = os.path.join(ROOT, "models", "sun_damage_flag.pt")
 ACNE_GRADE_NAMES = {0: "clear/mild", 1: "moderate", 2: "severe", 3: "very severe"}
 
 
+MODEL_MIN_FREE_MB = int(os.environ.get("CLARITY_MODEL_MIN_FREE_MB", 700))     # DINOv2 base + runtime working set
+RETRY_AFTER_S = int(os.environ.get("CLARITY_MODEL_RETRY_S", 600))
+
+
+def memory_headroom_mb():
+    """Free memory inside this container's limit (cgroup v2 or v1), in MB; None when there is no limit or it cannot be read.
+    Small hosts (a 512 MB free tier) are killed outright when they run out, so optional models are skipped, not attempted."""
+    for limit_f, used_f in (("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current"),
+                            ("/sys/fs/cgroup/memory/memory.limit_in_bytes", "/sys/fs/cgroup/memory/memory.usage_in_bytes")):
+        try:
+            limit = open(limit_f).read().strip()
+            if limit == "max" or int(limit) > 1 << 50:
+                return None
+            return (int(limit) - int(open(used_f).read().strip())) / 1e6
+        except (OSError, ValueError):
+            continue
+    return None
+
+
 class MLService:
     """Holds the active (champion) model and the experience memory; hot-swappable."""
 
@@ -40,6 +60,7 @@ class MLService:
         self.lock = threading.RLock()
         self.memory = ExperienceMemory()
         self.version, self.kind, self.model = None, None, None
+        self.last_error = None
         if torch.cuda.is_available():
             self.device = torch.device("cuda")
         elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
@@ -49,11 +70,36 @@ class MLService:
         self.acne_model = None
         self.sun_damage_backbone = None
         self.sun_damage_coef = self.sun_damage_intercept = self.sun_damage_threshold = None
+        self._loading = False
+        self._last_attempt = 0.0
+        # Load in the background so the API (login, schedule, health...) is up immediately: the DINOv2 base weights are a
+        # ~350 MB download and loading them used to hold up every cold start. Scans use the lighter CV engine until it is ready.
+        threading.Thread(target=self._bootstrap, name="ml-bootstrap", daemon=True).start()
+
+    def _bootstrap(self):
+        self._load_specialist_models()          # independent of the main model: a failed DINOv2 load must not drop these too
+        self.ensure_loaded()
+
+    def ensure_loaded(self, force=False):
+        """Tries to load the main model unless one is already loaded, a load is running, or the last attempt failed less than
+        RETRY_AFTER_S ago (so a host that cannot run it is not hammered with a 350 MB download on every request)."""
+        if self.model is not None and not force:
+            return True
+        with self.lock:
+            if self._loading or (not force and time.time() - self._last_attempt < RETRY_AFTER_S and self._last_attempt):
+                return self.model is not None
+            self._loading = True
+            self._last_attempt = time.time()
         try:
             self.load()
-            self._load_specialist_models()
+            self.last_error = None
+            return True
         except Exception as e:
-            print(f"[ml_service] Note: initial model loading deferred ({e}). Will load on first analysis request.")
+            self.last_error = f"{type(e).__name__}: {e}"
+            print(f"[ml_service] main model not loaded ({self.last_error}); serving with the computer-vision engine")
+            return False
+        finally:
+            self._loading = False
 
     def _load_specialist_models(self):
         """Dedicated specialist models trained on real labeled dermatology data (ACNE04, SCIN) —
@@ -61,11 +107,16 @@ class MLService:
         Loaded best-effort: if a checkpoint is missing, the corresponding specialist output is
         simply omitted (callers fall back to the v2 multi-task model's own acne_severity, and
         skip the sun-damage flag) rather than failing the whole service."""
+        room = memory_headroom_mb()
+        if room is not None and room < 250:
+            print(f"[ml_service] specialist models skipped: only {room:.0f} MB of memory left in this container")
+            self.last_error = self.last_error or f"specialist models skipped: only {room:.0f} MB free"
+            return
         try:
             if os.path.exists(ACNE_MODEL_PATH):
-                from train_acne_model import AcneSeverityModel
+                from acne_model import AcneSeverityModel
                 ck = torch.load(ACNE_MODEL_PATH, map_location="cpu", weights_only=False)
-                m = AcneSeverityModel()
+                m = AcneSeverityModel(pretrained=False)
                 m.load_state_dict(ck["state_dict"])
                 self.acne_model = m.to(self.device).eval()
                 print(f"[ml_service] acne specialist model loaded (test macro-F1 "
@@ -109,44 +160,47 @@ class MLService:
             target_path = v2_0_path
             target_version = "2.0"
 
-        with self.lock:
-            if target_path and os.path.exists(target_path):
-                from model_v2 import load_checkpoint
-                self.model, _ = load_checkpoint(target_path, self.device)
-                self.kind, self.version = "v2", target_version
+        need = MODEL_MIN_FREE_MB
+        room = memory_headroom_mb()
+        if room is not None and room < need:
+            raise MemoryError(f"not enough memory for the DINOv2 model: needs ~{need} MB free, this container has {room:.0f} MB "
+                              f"(use a larger instance, or set CLARITY_MODEL_MIN_FREE_MB to override)")
+
+        if target_path and os.path.exists(target_path):
+            from model_v2 import load_checkpoint
+            model, _ = load_checkpoint(target_path, self.device)         # heavy: done outside the lock so requests are not blocked
+            kind, version = "v2", target_version
+            if not champ:
+                try:
+                    db.register_model(version, os.path.relpath(target_path, ROOT),
+                                      notes="Production v2 champion model", make_champion=True)
+                except Exception:
+                    pass
+        else:
+            m = DINOv2SkinAnalyzer(model_name="facebook/dinov2-base", num_classes=4, r=16)
+            if os.path.exists(V1_PATH):
+                m.load_state_dict(torch.load(V1_PATH, map_location="cpu"), strict=False)
                 if not champ:
                     try:
-                        db.register_model(self.version, os.path.relpath(target_path, ROOT),
-                                          notes="Production v2 champion model", make_champion=True)
+                        db.register_model("1.0", V1_PATH, notes="legacy v1 model", make_champion=True)
                     except Exception:
                         pass
-            else:
-                m = DINOv2SkinAnalyzer(model_name="facebook/dinov2-base", num_classes=4, r=16)
-                if os.path.exists(V1_PATH):
-                    m.load_state_dict(torch.load(V1_PATH, map_location="cpu"), strict=False)
-                    if not champ:
-                        try:
-                            db.register_model("1.0", V1_PATH, notes="legacy v1 model", make_champion=True)
-                        except Exception:
-                            pass
-                self.model, self.kind, self.version = m.to(self.device).eval(), "v1", "1.0"
-            n = 0
-            try:
-                n = self.memory.load_from_db(db, self.version)
-            except Exception:
-                pass
+            model, kind, version = m.to(self.device).eval(), "v1", "1.0"
+        with self.lock:
+            self.model, self.kind, self.version = model, kind, version
+        n = 0
+        try:
+            n = self.memory.load_from_db(db, self.version)
+        except Exception:
+            pass
         print(f"[ml_service] model {self.version} ({self.kind}) on {self.device}; memory: {n} verified scans")
 
     @torch.no_grad()
     def infer(self, img):
         """Returns (type_probs [4], severity dict, embedding [D], model_version)."""
+        if self.model is None and not self._loading:      # time to retry? do it in the background, answer this request now
+            threading.Thread(target=self.ensure_loaded, daemon=True).start()
         with self.lock:
-            if self.model is None:
-                try:
-                    self.load()
-                except Exception as e:
-                    print(f"[ml_service] Note: model load deferred in infer: {e}")
-
             if self.model is not None:
                 try:
                     if self.kind == "v2":
@@ -205,7 +259,7 @@ class MLService:
         Hayashi grade to this app's 0-5 severity scale so it drops straight into severity dicts."""
         if self.acne_model is None:
             return None
-        from train_acne_model import transform_eval
+        from acne_model import transform_eval
         x = transform_eval(img.convert("RGB")).unsqueeze(0).to(self.device)
         out = self.acne_model(x)
         probs = torch.softmax(out["severity_logits"], 1)[0].cpu().numpy()

@@ -8,8 +8,7 @@ anonymous intake-form-per-visit flow this app started with.
 Sessions are a JWT (HS256) carried in an httpOnly cookie, set by
 POST /api/auth/login and read by the get_current_user dependency in
 backend/main.py. The signing secret is generated once and persisted to
-data/.jwt_secret (outside the DB, so rotating the DB doesn't log everyone
-out, and outside source control) unless CLARITY_JWT_SECRET is set explicitly.
+the database (app_secrets) unless CLARITY_JWT_SECRET is set explicitly.
 """
 import os
 import re
@@ -24,12 +23,26 @@ TOKEN_TTL_DAYS = 30
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 _SECRET_PATH = os.path.join(storage.DATA_DIR, ".jwt_secret")
+_secret_cache = None
 
 
-def _load_or_create_secret():
+def _secret():
+    """The session-signing key. Order: CLARITY_JWT_SECRET (recommended in production) -> the database (shared by every
+    instance and kept across restarts, so a host that sleeps or redeploys never logs people out) -> a local file
+    (single-machine development only; not cached, so a later database value always wins)."""
+    global _secret_cache
+    if _secret_cache:
+        return _secret_cache
     env = os.environ.get("CLARITY_JWT_SECRET")
     if env:
+        _secret_cache = env
         return env
+    try:
+        import database as db
+        _secret_cache = db.get_or_create_app_secret("jwt")
+        return _secret_cache
+    except Exception:
+        pass
     if os.path.exists(_SECRET_PATH):
         with open(_SECRET_PATH) as f:
             return f.read().strip()
@@ -38,9 +51,6 @@ def _load_or_create_secret():
     with open(_SECRET_PATH, "w") as f:
         f.write(secret)
     return secret
-
-
-SECRET = _load_or_create_secret()
 
 
 def valid_email(email):
@@ -64,11 +74,11 @@ def create_token(user):
         "exp": datetime.now(timezone.utc) + timedelta(days=TOKEN_TTL_DAYS),
         "iat": datetime.now(timezone.utc),
     }
-    return jwt.encode(payload, SECRET, algorithm="HS256")
+    return jwt.encode(payload, _secret(), algorithm="HS256")
 
 
 def decode_token(token):
     try:
-        return jwt.decode(token, SECRET, algorithms=["HS256"])
+        return jwt.decode(token, _secret(), algorithms=["HS256"])
     except jwt.PyJWTError:
         return None
