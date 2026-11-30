@@ -33,6 +33,7 @@ Honest limits, reported to the caller instead of hidden:
 import math
 import os
 import threading
+import time
 
 import cv2
 import numpy as np
@@ -269,9 +270,11 @@ def process_image(img, client_info=None, need_analysis=True):
       report          audit record kept with the scan: status ("redacted" | "no_face_found" | "error"),
                       detector, counts, and the exact polygons covered (needed to rebuild the analysis copy
                       later, e.g. when the model is retrained on stored images)."""
+    t0 = time.time()
     img = img.convert("RGB")
     client_polys = _clean_client_polygons(client_info, img.size)
     stored, rep = redact_eyes(img)
+    t_detect = time.time()
     server_polys = rep.get("polygons", [])
     if client_polys:
         if stored is img:
@@ -287,7 +290,12 @@ def process_image(img, client_info=None, need_analysis=True):
               "polygons": [[(round(x, 1), round(y, 1)) for x, y in p] for p in polys]}
     if rep.get("error"):
         report["error"] = rep["error"]
+    t_paint = time.time()
     analysis = neutralize(stored, polys) if (need_analysis and polys) else stored
+    t_end = time.time()
+    # where this call spent its time (milliseconds) — the caller aggregates it into the scan's diagnostics and removes it
+    report["timings_ms"] = {"detect": round((t_detect - t0) * 1000), "paint": round((t_paint - t_detect) * 1000),
+                            "inpaint": round((t_end - t_paint) * 1000)}
     return stored, analysis, report
 
 

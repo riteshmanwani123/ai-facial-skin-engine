@@ -432,7 +432,15 @@ async def analyze_skin(request: Request):
         # stored_*  = eyes covered black (the only version ever written/shown)
         # analysis  = covered areas filled in from surrounding skin, fed to the AI models only
         client_red = fields.get("client_redaction") if isinstance(fields.get("client_redaction"), dict) else {}
+        stage_ms = {"detect": 0, "paint": 0, "inpaint": 0, "decode_extras": 0}
+
+        def _tally(report):                      # fold a privacy call's timings into the scan diagnostics (and keep them out of the DB)
+            for k, v in (report.pop("timings_ms", None) or {}).items():
+                stage_ms[k] = stage_ms.get(k, 0) + v
+            return report
+
         img, analysis_img, front_report = privacy.process_image(img, client_red.get("front"), need_analysis=True)
+        _tally(front_report)
         if is_patient and front_report["status"] != "redacted":
             # Eyes are covered or the photo is not stored. A guessed band is not a guarantee (it misses eyes in head-and-shoulders
             # shots), so an image whose eyes cannot be located is refused. The browser always sends the exact eye polygons, so
@@ -447,6 +455,7 @@ async def analyze_skin(request: Request):
             for key, b64 in list(ev.items())[:4]:
                 if key not in db.VIEW_KEYS or key == "front" or not isinstance(b64, str) or len(b64) > 14_000_000:
                     continue
+                _t_dec = time.time()
                 try:
                     im = Image.open(io.BytesIO(base64.b64decode(b64.split(",")[-1])))
                     im = ImageOps.exif_transpose(im).convert("RGB")
@@ -456,7 +465,9 @@ async def analyze_skin(request: Request):
                         im = im.resize((int(round(w * s)), int(round(h * s))), resample)
                 except Exception:
                     continue
+                stage_ms["decode_extras"] += round((time.time() - _t_dec) * 1000)
                 v_img, v_analysis, v_report = privacy.process_image(im, client_red.get(key), need_analysis=True)
+                _tally(v_report)
                 if v_report["status"] != "redacted":
                     raise HTTPException(422, f"We couldn't confirm your eyes were covered in the '{key}' photo, so it was not saved. Please retake it.")
                 extra_views[key] = (v_img, v_report)
@@ -530,7 +541,7 @@ async def analyze_skin(request: Request):
         result["diagnostics"] = {   # which engine produced this result, and where the time went (read by monitors, not shown to patients)
             "engine": "trained-model" if getattr(ml, "model", None) is not None else "cv-fallback",
             "timings_ms": {"read_and_privacy": round((t_privacy - t_start) * 1000), "models": round((time.time() - t_privacy) * 1000),
-                           "total": round((time.time() - t_start) * 1000)},
+                           "total": round((time.time() - t_start) * 1000), "privacy_detail": stage_ms},
         }
         if consultation_id and baseline_scan:
             db.add_followup(consultation_id, checkpoint["day"], result["scan_id"])
