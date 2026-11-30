@@ -7,6 +7,8 @@
     const emailInput = document.querySelector('input[name="email"]');
     const passInput = document.querySelector('input[name="password"]');
 
+    const DEMO_ON = !(window.CLARITY_CONFIG && window.CLARITY_CONFIG.demoButtons === false);   // NEXT_PUBLIC_DEMO_BUTTONS=0 turns the demo shortcuts off
+
     const DEMO_CREDENTIALS = {
         patient: { email: 'amantadikademo@gmail.com', pass: '12345678', target: '/patient', label: 'Patient Portal' },
         doctor: { email: 'doctor@clarity.local', pass: 'Doctor12345', target: '/doctor', label: 'Doctor Portal' },
@@ -14,7 +16,9 @@
         clinic: { email: 'admin@clarity.local', pass: 'Admin12345', target: '/', label: 'Clinic Dashboard' },
     };
 
-    if (role === 'patient') {
+    if (!DEMO_ON) {
+        /* demo shortcuts disabled: normal sign-in only */
+    } else if (role === 'patient') {
         note.textContent = 'Sign in to continue to your skin scan. (Demo credentials pre-filled below)';
         if (emailInput && !emailInput.value) emailInput.value = DEMO_CREDENTIALS.patient.email;
         if (passInput && !passInput.value) passInput.value = DEMO_CREDENTIALS.patient.pass;
@@ -59,7 +63,7 @@
     }
 
     // Auto-login trigger if ?as=... is specified in the URL
-    if (autoAs && DEMO_CREDENTIALS[autoAs]) {
+    if (DEMO_ON && autoAs && DEMO_CREDENTIALS[autoAs]) {
         const cred = DEMO_CREDENTIALS[autoAs];
         loginWith(cred.email, cred.pass, cred.target);
         return;
@@ -67,7 +71,7 @@
 
     // Attach Quick Demo Test Buttons into the DOM if not already present
     const card = document.querySelector('.auth-card');
-    if (card && !document.getElementById('quick-demo-box')) {
+    if (DEMO_ON && card && !document.getElementById('quick-demo-box')) {
         const demoBox = document.createElement('div');
         demoBox.id = 'quick-demo-box';
         demoBox.style.marginTop = '24px';

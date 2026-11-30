@@ -46,6 +46,33 @@
 .concern-chip .cc-bar { height: 5px; border-radius: 3px; background: rgba(255,255,255,0.08); margin-top: 6px; overflow: hidden; }
 .concern-chip .cc-fill { height: 100%; background: var(--accent-cyan); }
 
+/* ---- clinical biometrics indicators (all 18 metrics) ---- */
+.metrics-section { margin-top: 24px; }
+.metrics-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+.metrics-filter-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+.metric-filter-btn { padding: 5px 12px; font-size: 11px; font-weight: 600; border-radius: 999px; border: 1px solid var(--bg-card-border); background: rgba(255,255,255,0.03); color: var(--text-secondary); cursor: pointer; transition: all 0.2s; }
+.metric-filter-btn.active { color: var(--accent-cyan); border-color: rgba(0,210,255,0.4); background: rgba(0,210,255,0.1); }
+.metric-category { margin-bottom: 18px; }
+.metric-category-title { font-size: 13px; font-weight: 600; color: var(--text-primary); margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+.metric-category-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
+.biometric-chip { padding: 10px 12px; border-radius: var(--radius-md); border: 1px solid var(--bg-card-border); background: rgba(255,255,255,0.02); font-size: 13px; }
+.chip-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px; }
+.chip-name { font-size: 12px; font-weight: 500; color: var(--text-primary); }
+.chip-score { font-size: 12px; font-weight: 700; color: var(--text-primary); }
+.chip-status-row { display: flex; justify-content: space-between; align-items: center; font-size: 11px; margin-bottom: 6px; }
+.chip-status-badge { font-size: 10px; font-weight: 600; padding: 2px 7px; border-radius: 4px; text-transform: uppercase; letter-spacing: 0.4px; }
+.chip-status-badge.optimal { background: rgba(16,185,129,0.15); color: #34d399; }
+.chip-status-badge.mild { background: rgba(0,210,255,0.15); color: #38bdf8; }
+.chip-status-badge.moderate { background: rgba(245,158,11,0.15); color: #fbbf24; }
+.chip-status-badge.high { background: rgba(239,68,68,0.15); color: #f87171; }
+.chip-bar { height: 5px; border-radius: 3px; background: rgba(255,255,255,0.08); overflow: hidden; }
+.chip-fill { height: 100%; border-radius: 3px; }
+.chip-fill.optimal { background: #10b981; }
+.chip-fill.mild { background: #00d2ff; }
+.chip-fill.moderate { background: #f59e0b; }
+.chip-fill.high { background: #ef4444; }
+.score-transparency-card { background: rgba(255,255,255,0.02); border: 1px solid var(--bg-card-border); border-radius: var(--radius-md); padding: 12px 14px; margin: 14px 0 20px; font-size: 12px; color: var(--text-secondary); line-height: 1.5; }
+
 /* ---- auth (login/signup) ---- */
 .auth-main { max-width: 440px; }
 .auth-card { margin-top: 20px; }

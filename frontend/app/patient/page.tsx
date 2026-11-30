@@ -67,6 +67,7 @@ export default function PatientPortal() {
           <div className="loading-state" id="scan-loading" style={{ display: "none" }}>
             <div className="spinner"></div>
             <h3>Analyzing your skin…</h3>
+            <p className="muted" style={{ marginTop: 6 }}>Checking all five photos. This can take up to a minute — please keep this page open.</p>
           </div>
         </section>
 

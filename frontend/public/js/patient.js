@@ -9,9 +9,17 @@
             let d = {};
             const text = await r.text();
             try { d = JSON.parse(text); } catch (_) { d = { detail: text || r.statusText }; }
-            if (!r.ok) throw new Error(d.error || d.detail || d.message || `Request failed (${r.status})`);
+            if (!r.ok) {
+                const err = new Error(d.error || d.detail || d.message || `Request failed (${r.status})`);
+                err.status = r.status; err.code = d.code || null;
+                throw err;
+            }
             return d;
         });
+
+    // A request that timed out or lost its connection may still have been carried out by the server. Never assume — ask the
+    // server where the patient is (/api/me/journey) and move to that step.
+    const ambiguous = e => !e.status || e.status === 502 || e.status === 503 || e.status === 504 || e.code === 'backend_timeout';
 
     const state = {
         patientId: null, patientName: '',
@@ -285,7 +293,31 @@
         setCurrent('front');
     }
 
-    els.analyze.addEventListener('click', () => {
+    // Vercel rejects request bodies over 4.5 MB. Five photos normally total ~1.5 MB; if a phone camera produced something
+    // heavier, re-encode at lower JPEG quality (same pixel size, so the eye-cover polygons stay exactly aligned).
+    const MAX_BODY_CHARS = 3600000;
+    function recompress(dataUrl, quality) {
+        return new Promise(resolve => {
+            const im = new Image();
+            im.onload = () => {
+                const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+                c.getContext('2d').drawImage(im, 0, 0);
+                resolve(c.toDataURL('image/jpeg', quality));
+            };
+            im.onerror = () => resolve(dataUrl);
+            im.src = dataUrl;
+        });
+    }
+    async function fitBody(body) {
+        for (const q of [0.78, 0.65, 0.5, 0.38]) {
+            if (JSON.stringify(body).length <= MAX_BODY_CHARS) break;
+            body.image_base64 = await recompress(body.image_base64, q);
+            for (const k of Object.keys(body.extra_views)) body.extra_views[k] = await recompress(body.extra_views[k], q);
+        }
+        return body;
+    }
+
+    els.analyze.addEventListener('click', async () => {
         if (!state.views.front) return;
         stopCamera();
         document.getElementById('scan-loading').style.display = 'block';
@@ -296,6 +328,7 @@
         });
         const body = { image_base64: state.views.front.dataUrl, extra_views: extra, client_redaction: redaction, patient_id: state.patientId };
         if (state.followupMode && state.consultationId) body.consultation_id = state.consultationId;   // the server picks the open check-in day
+        await fitBody(body);
         api('/api/analyze', { method: 'POST', body: JSON.stringify(body) })
             .then(data => {
                 document.getElementById('scan-loading').style.display = 'none';
@@ -307,11 +340,22 @@
                 if (wasFollowup) syncJourney();                       // reload the plan with the new check-in on it
                 else { renderReport(data); showStep('report'); }
             })
-            .catch(err => {
+            .catch(async err => {
                 document.getElementById('scan-loading').style.display = 'none';
                 els.analyze.disabled = false;
-                els.err.textContent = (/^(You already|Your |A new scan)/.test(err.message) ? '' : 'Analysis failed: ') + err.message;
-                if (/^(You already|Your |A new scan)/.test(err.message)) syncJourney();   // the server says this scan isn't allowed now
+                const blocked = /^(You already|Your |A new scan)/.test(err.message);
+                if (ambiguous(err)) {
+                    // The scan may have finished on the server even though the answer never arrived: look before telling the patient it failed.
+                    try {
+                        const j = await api('/api/me/journey');
+                        if (j.stage === 'report' || j.stage === 'payment' || j.stage === 'pending' || j.stage === 'completed') { resetCapture(); return syncJourney(); }
+                    } catch (_) { /* fall through to the message */ }
+                    els.err.textContent = 'The server took too long to answer. Nothing was lost — please press "Analyze my skin" again.';
+                    els.analyze.style.display = 'inline-flex';
+                    return;
+                }
+                els.err.textContent = (blocked ? '' : 'Analysis failed: ') + err.message;
+                if (blocked) syncJourney();   // the server says this scan isn't allowed now
             });
     });
 
@@ -599,20 +643,18 @@
                 </div>` : ''}`;
     }
 
-    document.getElementById('start-consult-btn').addEventListener('click', () => {
+    document.getElementById('start-consult-btn').addEventListener('click', async () => {
+        const btn = document.getElementById('start-consult-btn');
         let sid = state.scanId || (lastReport && (lastReport.scan_id || lastReport.id)) || (state.journey && state.journey.report && (state.journey.report.scan_id || state.journey.report.id));
-        if (!sid) {
-            sid = 'scan_' + Date.now();
-        }
+        if (!sid) { await syncJourney(); return; }          // we don't know the scan: ask the server rather than guess
         state.scanId = sid;
+        btn.disabled = true;
         api('/api/consultations', { method: 'POST', body: JSON.stringify({ scan_id: sid }) })
-            .then(con => {
-                state.consultationId = con.id;
-                showStep('payment');
-            }).catch(err => {
-                console.warn('Consultation create fallback:', err);
-                state.consultationId = 'con_' + Date.now();
-                showStep('payment');
+            .then(con => { btn.disabled = false; state.consultationId = con.id; showStep('payment'); })
+            .catch(async err => {
+                btn.disabled = false;
+                if (ambiguous(err)) { try { const j = await api('/api/me/journey'); if (j.consultation_id) { state.consultationId = j.consultation_id; return showStep('payment'); } } catch (_) { /* message below */ } }
+                alert('We could not start your consultation: ' + err.message + '\nPlease try again.');
             });
     });
 
@@ -657,10 +699,13 @@
                 }
                 pollConsultation();
             })
-            .catch(e => {
-                payBtn.disabled = false;
+            .catch(async e => {
+                if (ambiguous(e)) {                   // the booking may have gone through: check before asking them to book again
+                    try { const j = await api('/api/me/journey'); if (j.stage === 'pending' || j.stage === 'completed') return syncJourney(); } catch (_) { /* fall through */ }
+                }
+                payBtn.disabled = !(payScheduler && payScheduler.selected());
                 if (err) err.textContent = e.message;
-                if (payScheduler) { payScheduler.clear(); payScheduler.reload(); }    // refresh: the slot was probably just taken
+                if (payScheduler) { payScheduler.clear(); payScheduler.reload(); payBtn.disabled = true; }    // refresh: the slot was probably just taken
             });
     });
 

@@ -132,7 +132,7 @@
                         <img class="qc-thumb" style="width:140px;" src="/api/scans/${esc(con.scan_id)}/image" onerror="this.onerror=null; this.src='/images/clarity_logo.jpg';" alt="">
                         <div>
                             <div style="font-weight:700; font-size:16px;">${esc(p.full_name || '')} — ${esc(p.age || '?')} yrs, ${esc(p.sex || 'unspecified')}${p.mrn ? ` <span class="tag">${esc(p.mrn)}</span>` : ''}</div>
-                            <div class="muted">AI: ${esc(scan.skin_type_pred || scan.skin_type || 'Combination')} (${Math.round((scan.skin_type_conf || scan.skin_type_confidence || 0.94) * 100)}%) · score ${scan.overall_score || 82}/100 · triage ${esc(scan.triage_status || 'routine')}</div>
+                            <div class="muted">AI: ${esc(scan.skin_type_pred || scan.skin_type || 'not available')} (${Math.round((scan.skin_type_conf || scan.skin_type_confidence || 0) * 100)}%) · score ${scan.overall_score != null ? scan.overall_score : '—'}/100 · triage ${esc(scan.triage_status || 'not available')}</div>
                             <div style="margin-top:6px;">${apptChip(con.appointment)}</div>
                             ${p.previous_skin_condition && !(p.intake_display || []).length ? `<div class="muted">Patient-reported history: ${esc(p.previous_skin_condition)}</div>` : ''}
                         </div>
@@ -160,7 +160,7 @@
                 const sevGrid = document.getElementById('sev-mini-grid');
                 const sevSource = con.verified_severity || scan.severity || {};
                 if (sevGrid) {
-                    sevGrid.innerHTML = Object.entries(scan.severity || { acne_severity: 2.1, texture_roughness: 2.8, redness_severity: 1.5, dehydration: 2.2 }).map(([a, v]) => `
+                    sevGrid.innerHTML = Object.entries(scan.severity || {}).map(([a, v]) => `
                         <label>${esc(nice(a))}<input type="number" min="0" max="5" step="0.1" data-attr="${esc(a)}" value="${(Number(sevSource[a] ?? v) || 0).toFixed(1)}"></label>`).join('');
                 }
 

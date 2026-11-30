@@ -281,11 +281,10 @@ function __clarityAppInit() {
             ? `<span class="step-price">₹${s.price_inr}${s.list_price_inr && s.list_price_inr > s.price_inr ? ` <s>₹${s.list_price_inr}</s>` : ''}</span>` : '';
         const shopBtn = s.url
             ? `<a class="step-shop-link" href="${s.url}" target="_blank" rel="noopener">${s.in_stock === false ? 'View product' : 'Shop now'} <i class="fa-solid fa-arrow-up-right-from-square"></i></a>` : '';
-        const soldOutPill = s.in_stock === false ? '<span class="sold-out-pill">Sold out</span>' : '';
         return `
             <div class="step-card">
                 <div class="step-number">${s.step}</div>
-                <div class="step-product-name">${s.product} ${soldOutPill}</div>
+                <div class="step-product-name">${s.product}</div>
                 <div class="step-details">${s.details}</div>
                 <div class="step-usage">${s.usage || ''}</div>
                 <div class="step-footer">${priceHtml}${shopBtn}</div>
