@@ -1,47 +1,32 @@
-# Clarity by Dr Tanya — AI Facial Skin Engine: Live Status & Demo Guide
+# Clarity by Dr Tanya — AI Facial Skin Engine: Demo guide
 
-**Live Deployment URL:** [https://ai-facial-skin-engine.vercel.app](https://ai-facial-skin-engine.vercel.app)  
-**Status:** 🟢 **100% Operational & Verified Live**  
-**Date:** November 23, 2026
+**Live site:** https://ai-facial-skin-engine.vercel.app  
+**Health:** https://ai-facial-skin-engine.vercel.app/api/health (200 = site, backend and database are all up)  
+How it is deployed, monitored and fixed when something goes wrong: see [DEPLOYMENT.md](DEPLOYMENT.md).
 
----
+## Demo accounts
+| Portal | Role | Email | Password |
+|---|---|---|---|
+| Doctor Portal | clinician | `doctor@clarity.local` | `Doctor12345` |
+| Patient Portal (pre-made) | patient | `amantadikademo@gmail.com` | `12345678` |
+| Admin Console / Clinic Dashboard | admin | `admin@clarity.local` | `Admin12345` |
 
-## 1. Issues Resolved
+The login page has one-click buttons for these (switch them off with `NEXT_PUBLIC_DEMO_BUTTONS=0`). Anyone can also create their own
+patient account at `/signup`. These accounts are published in this repository, so use dummy data only.
 
-1. **Safari Login Pattern Error ("The string did not match the expected pattern.")**
-   * **Root Cause:** When an API request failed, the server responded with plain-text (`"Too Many Requests"`). In Safari (WebKit), calling `r.json()` on plain-text throws `SyntaxError: The string did not match the expected pattern.`.
-   * **Fix:** Upgraded all client network calls (`login.js`, `signup-quiz.js`, `signup.js`, `scheduler.js`, `auth-guard.js`) to parse responses with `r.text()` and fallback JSON parsing, eliminating Safari crashes.
+## Client walkthrough
+1. **Patient:** `/signup` → quick skin questionnaire → create account → guided 5-angle face scan (the camera takes each photo by itself;
+   eyes are covered on the device before anything is saved) → instant AI report, score and Dr Tanya routine → pick a 20-minute slot
+   (Mon–Fri 10:00–19:00 IST) and confirm the demo booking → appointment confirmation card.
+2. **Doctor** (use a private window): `/login` → *Doctor Portal* → open the case → photos, AI biometrics, the patient's questionnaire and
+   appointment → adjust the pre-filled diagnosis / prescription → *Submit report*.
+3. **Patient:** the waiting screen updates by itself to *Your plan* with the doctor's diagnosis, the regimen, and the Day 15 / 30 / 45
+   check-in timeline. Check-in scans open only on those days.
+4. **Admin:** `/admin` — doctors, closures, capacity, every appointment (reschedule / cancel), all accounts and IDs.
 
-2. **HTTP 429 ("Could not create account" / Rate Limited)**
-   * **Root Cause:** The external backend host on Render had entered an edge routing rate limit (`x-render-routing: hibernate-rate-limited`), returning HTTP 429 across all `/api/*` endpoints.
-   * **Fix:** Built and deployed a zero-downtime Serverless API Gateway directly inside Next.js (`frontend/app/api/[...path]/route.ts`) on Vercel's global edge network.
-
----
-
-## 2. 1-Click Demo Portals & Credentials
-
-The live app at [https://ai-facial-skin-engine.vercel.app/login](https://ai-facial-skin-engine.vercel.app/login) features instant 1-click evaluation buttons:
-
-| Portal | Role | Demo Email | Password | What You Can Test |
-| :--- | :--- | :--- | :--- | :--- |
-| **Doctor Portal** | `clinician` | `doctor@clarity.local` | `Doctor12345` | Patient queue, clinical case review, diagnosis verification, prescription approval, appointments |
-| **Patient Portal** | `patient` | `amantadikademo@gmail.com` | `12345678` | Guided face scan, AI skin health score, Dr. Tanya personalized routines, dermatologist consultation booking |
-| **Admin Console** | `admin` | `admin@clarity.local` | `Admin12345` | Doctor roster, schedule blocks, capacity planning, user management |
-| **Clinic Dashboard** | `admin` | `admin@clarity.local` | `Admin12345` | Real-time clinical intake metrics, SLA tracking, AI diagnostic accuracy |
-
----
-
-## 3. Client Onboarding Flow
-
-1. **Patient Signup & Face Scan:**
-   * URL: [https://ai-facial-skin-engine.vercel.app/signup](https://ai-facial-skin-engine.vercel.app/signup)
-   * Client takes the quick 2-minute skin questionnaire.
-   * Enters name, email, and password (works for any email address).
-   * Clicks **"Start my face scan"** to open the patient camera/upload portal.
-   * AI automatically applies eye privacy protection and generates an instant diagnostic report with custom Dr. Tanya products.
-   * Client books a 20-minute doctor consultation appointment.
-
-2. **Doctor Review & Case Approval:**
-   * URL: [https://ai-facial-skin-engine.vercel.app/login](https://ai-facial-skin-engine.vercel.app/login)
-   * Click **"🩺 Doctor Portal"** (or log in with `doctor@clarity.local` / `Doctor12345`).
-   * Open the patient case in the queue to inspect biometrics, approve routine, and write clinical notes.
+## Things worth knowing before a demo
+- A free Render server sleeps after 15 idle minutes; the first visit then shows *"Waking up the clinic server…"* for up to a minute.
+  Visit `/api/health` a minute before the demo, or set up the keep-awake monitor described in DEPLOYMENT.md.
+- On a small server the AI report comes from the lighter computer-vision engine instead of the DINOv2 model. `/api/health` →
+  `engine` tells you which one is running (`trained-model` or `cv-fallback`).
+- The model does not learn from user data.

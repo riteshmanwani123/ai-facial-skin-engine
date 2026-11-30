@@ -17,8 +17,7 @@ with db.connect() as c:
     docs=[r['id'] for r in c.execute("select id from users where role='clinician'").fetchall()]
 tmp_doc=db.create_user("zz.doc2@example.com", auth.hash_password("TestPass123!"), "ZZ Doc Two", "clinician")
 # two throwaway patients + consultations (need scans): reuse an existing scan row
-with db.connect() as c:
-    scan=c.execute("select id from scans limit 1").fetchone()['id']
+from tests._helpers import ensure_scan; scan=ensure_scan()
 pats=[db.create_patient(f"ZZ Sched {i}", actor="test") for i in (1,2,3)]
 cons=[db.create_consultation(p['id'], scan, fee_usd=99.0, ai_suggestions={}) for p in pats]
 for cn in cons: db.mark_consultation_paid(cn['id'])

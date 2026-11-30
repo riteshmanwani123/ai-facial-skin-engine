@@ -1,7 +1,7 @@
 import httpx, threading
 import database as db
 B="http://127.0.0.1:8010"
-with db.connect() as cx: scan=cx.execute("select id from scans limit 1").fetchone()['id']
+from tests._helpers import ensure_scan; scan=ensure_scan()
 cl=[];cons=[];pids=[]
 for i in range(6):
     c=httpx.Client(timeout=60); assert c.post(B+"/api/auth/signup",json={"full_name":f"ZZ Race {i}","email":f"zz.race{i}@example.com","password":"TestPass123!"}).status_code==200

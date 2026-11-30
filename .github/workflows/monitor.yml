@@ -1,0 +1,41 @@
+name: Keep warm & monitor
+
+# About every 10 minutes (GitHub may delay scheduled runs; for a client demo also add an external 5-minute pinger, see DEPLOYMENT.md): wake the backend if it fell asleep (free hosts sleep after ~15 min idle, which is what made first requests
+# fail) and run the read-only probe: health, sign-in, schedule rules, doctor queue, admin lists. No data is created.
+# Once a day (and on demand) it also runs the FULL client flow end to end; that run creates one clearly labelled test patient
+# and deletes it again.
+# A red run means the live demo has a problem — GitHub emails the repository owner about failed scheduled runs.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+    - cron: "30 21 * * *"          # 03:00 IST — full flow
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "light (read-only) or full (creates and removes a test patient)"
+        type: choice
+        options: [light, full]
+        default: light
+
+permissions:
+  contents: read
+
+env:
+  LIVE_BASE: https://ai-facial-skin-engine.vercel.app
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe the live site
+        run: |
+          mode="${{ inputs.mode }}"
+          if [ -z "$mode" ]; then
+            if [ "${{ github.event.schedule }}" = "30 21 * * *" ]; then mode=full; else mode=light; fi
+          fi
+          python3 tools/live_probe.py --base "$LIVE_BASE" --mode "$mode" --wait 240
+        env:
+          CLARITY_PROBE_DOCTOR: ${{ secrets.CLARITY_PROBE_DOCTOR }}
+          CLARITY_PROBE_ADMIN: ${{ secrets.CLARITY_PROBE_ADMIN }}

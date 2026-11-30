@@ -1,0 +1,88 @@
+name: CI
+
+# Every push and pull request: build the site, start the REAL stack (PostgreSQL + FastAPI + the Next.js gateway) and run the
+# full client flow through it. A change that breaks sign-up, scanning, booking, the doctor's review or the patient's plan
+# cannot reach main unnoticed.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: clarity
+          POSTGRES_PASSWORD: clarity
+          POSTGRES_DB: clarity
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U clarity" --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      CLARITY_DATABASE_URL: postgresql://clarity:clarity@localhost:5432/clarity
+      CLARITY_API_BASE: http://127.0.0.1:8010
+      PYTHONPATH: .
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"          # same as the Dockerfile that Render builds
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install backend (exactly as the Dockerfile does)
+        run: |
+          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Frontend - install, type-check, build
+        working-directory: frontend
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npm run build
+
+      - name: Start the backend
+        run: |
+          nohup python -m uvicorn backend.main:app --host 127.0.0.1 --port 8010 > backend.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:8010/health && break; sleep 2; done
+          curl -sf http://127.0.0.1:8010/health
+
+      - name: Start the frontend (production build)
+        working-directory: frontend
+        run: |
+          nohup npm run start -- -p 3001 > ../frontend.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:3001/login > /dev/null && break; sleep 2; done
+
+      - name: Client flow through the gateway (sign up, scan, book, doctor review, plan)
+        run: python tools/live_probe.py --base http://127.0.0.1:3001 --mode full --wait 60
+
+      - name: Regression tests (rules, roles, journey, scheduling, double-booking race)
+        run: python tests/run_all.py
+
+      - name: Logs on failure
+        if: failure()
+        run: |
+          echo "---- backend"; tail -n 80 backend.log || true
+          echo "---- frontend"; tail -n 40 frontend.log || true

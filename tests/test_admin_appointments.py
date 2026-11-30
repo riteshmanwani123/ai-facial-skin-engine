@@ -7,7 +7,7 @@ def ok(c,m):
 def login(e,p):
     c=httpx.Client(timeout=60); assert c.post(B+"/api/auth/login",json={"email":e,"password":p}).status_code==200; return c
 adm=login("admin@clarity.local","Admin12345"); doc=login("doctor@clarity.local","Doctor12345")
-with db.connect() as cx: scan=cx.execute("select id from scans limit 1").fetchone()['id']
+from tests._helpers import ensure_scan; scan=ensure_scan()
 pcs=[];pids=[];cons=[]
 for i in (1,2,3):
     c=httpx.Client(timeout=60); assert c.post(B+"/api/auth/signup",json={"full_name":f"ZZ Adm {i}","email":f"zz.adm{i}@example.com","password":"TestPass123!"}).status_code==200

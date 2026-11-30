@@ -1,0 +1,57 @@
+name: Verify deployment
+
+# After every push to main, wait until BOTH hosts (Vercel + Render) are running this exact commit, then run the full client
+# flow against the live site. If the live demo is broken by a change, this goes red within minutes — before the client sees it.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      skip_wait:
+        description: "Skip waiting for the new commit (just probe what is live now)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-verify
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  LIVE_BASE: https://ai-facial-skin-engine.vercel.app
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Wait for the new commit to be live (Vercel + Render)
+        if: ${{ inputs.skip_wait != true }}
+        run: |
+          want="${GITHUB_SHA:0:12}"
+          echo "waiting for commit $want on $LIVE_BASE"
+          blind=0
+          for i in $(seq 1 50); do
+            body="$(curl -s -m 60 "$LIVE_BASE/api/health" || true)"
+            gw="$(echo "$body" | python3 -c 'import sys,json;d=json.load(sys.stdin);print((d.get("gateway") or {}).get("commit") or "")' 2>/dev/null || true)"
+            be="$(echo "$body" | python3 -c 'import sys,json;d=json.load(sys.stdin);print((d.get("backend") or {}).get("commit") or "")' 2>/dev/null || true)"
+            echo "[$i] site=${gw:-?} backend=${be:-?}"
+            if [ "$gw" = "$want" ] && { [ "$be" = "$want" ] || [ -z "$be" ]; }; then echo "live"; break; fi
+            if [ -z "$gw" ]; then blind=$((blind+1)); else blind=0; fi
+            if [ "$blind" -ge 3 ]; then
+              # The host does not expose its commit id (Vercel: Settings > Environment Variables > "Automatically expose System
+              # Environment Variables"). Give both hosts a fixed window to finish deploying, then probe.
+              echo "commit id not exposed - waiting 8 minutes for the deploy instead"; sleep 480; break
+            fi
+            sleep 30
+          done
+
+      - name: Full client flow on the live site
+        run: python3 tools/live_probe.py --base "$LIVE_BASE" --mode full --wait 180
+        env:
+          CLARITY_PROBE_DOCTOR: ${{ secrets.CLARITY_PROBE_DOCTOR }}
+          CLARITY_PROBE_ADMIN: ${{ secrets.CLARITY_PROBE_ADMIN }}
