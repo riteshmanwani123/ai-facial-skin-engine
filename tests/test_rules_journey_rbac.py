@@ -1,7 +1,7 @@
 import httpx, base64, glob, json, re
 from datetime import datetime, timedelta, timezone
 import database as db
-B="http://127.0.0.1:8010"
+B=__import__("os").environ.get("CLARITY_TEST_API", "http://127.0.0.1:8010")
 fails=[]
 def ok(c,m):
     print(("PASS " if c else "FAIL ")+m); 

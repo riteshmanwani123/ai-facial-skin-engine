@@ -1,6 +1,6 @@
 import httpx, json
 import database as db
-B="http://127.0.0.1:8010"; fails=[]
+B=__import__("os").environ.get("CLARITY_TEST_API", "http://127.0.0.1:8010"); fails=[]
 def ok(c,m):
     print(("PASS " if c else "FAIL ")+m)
     if not c: fails.append(m)

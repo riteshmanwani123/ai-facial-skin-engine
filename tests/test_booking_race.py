@@ -1,6 +1,6 @@
 import httpx, threading
 import database as db
-B="http://127.0.0.1:8010"
+B=__import__("os").environ.get("CLARITY_TEST_API", "http://127.0.0.1:8010")
 from tests._helpers import ensure_scan; scan=ensure_scan()
 cl=[];cons=[];pids=[]
 for i in range(6):

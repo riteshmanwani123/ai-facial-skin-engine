@@ -1,0 +1,38 @@
+name: Keep demo awake
+
+# Free Render servers sleep after ~15 idle minutes and the first visitor then waits about a minute. Start this before a client demo
+# (Actions -> "Keep demo awake" -> Run workflow, choose how many hours): it pings the site every 4 minutes for that long.
+# GitHub's own cron is too unreliable to do this alone, so the scheduled trigger below is only a best-effort extra.
+on:
+  workflow_dispatch:
+    inputs:
+      hours:
+        description: "Hours to keep the demo awake (1-5)"
+        default: "5"
+  schedule:
+    - cron: "17 */5 * * *"
+
+concurrency:
+  group: keep-awake
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  LIVE_BASE: https://ai-facial-skin-engine.vercel.app
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - name: Ping every 4 minutes
+        run: |
+          hours="${{ inputs.hours }}"; hours="${hours:-5}"
+          case "$hours" in 1|2|3|4|5) ;; *) hours=5 ;; esac
+          end=$(( $(date +%s) + hours * 3600 ))
+          while [ "$(date +%s)" -lt "$end" ]; do
+            curl -s -m 150 -o /dev/null -w "$(date +%T)  HTTP %{http_code}  %{time_total}s\n" "$LIVE_BASE/api/health" || echo "$(date +%T)  ping failed"
+            sleep 240
+          done

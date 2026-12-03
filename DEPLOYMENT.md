@@ -40,8 +40,10 @@ Both hosts auto-deploy from `main`.
 Free Render sleeps after 15 minutes without traffic; the first visitor then waits ~1 minute. The wake-up handling above makes that
 wait look like a loading screen, but for a client demo avoid it altogether:
 1. **Best:** use a paid Render instance (no sleeping). It also has the memory for the real AI model (see below).
-2. **Free:** add an external monitor (e.g. UptimeRobot / cron-job.org, 5-minute interval) on `https://ai-facial-skin-engine.vercel.app/api/health`.
-3. The GitHub workflow *Keep warm & monitor* also pings, but GitHub delays scheduled runs (often by hours on quiet repos), so don't rely on it alone.
+2. **Free, one click:** GitHub → Actions → **Keep demo awake** → *Run workflow* → choose 1–5 hours. It pings the site every 4 minutes for that long
+   (start it ~10 minutes before the demo; it needs no account or secret).
+3. **Free, set-and-forget:** an external monitor (UptimeRobot / cron-job.org, 5-minute interval) on `https://ai-facial-skin-engine.vercel.app/api/health`.
+4. The scheduled *Keep warm & monitor* workflow also pings, but GitHub delays scheduled runs (often by hours on quiet repos), so don't rely on it alone.
 
 ## Which AI engine is serving scans?
 `GET /api/health` → `engine`:
@@ -55,7 +57,14 @@ Set `CLARITY_MODEL_MIN_FREE_MB` to change the memory the loader insists on (defa
 |---|---|---|
 | **CI** | every push / PR | builds the site, starts PostgreSQL + FastAPI + the production Next.js server, runs the full client flow *through the gateway* (`tools/live_probe.py --mode full`) and all regression tests (`tests/run_all.py`) |
 | **Verify deployment** | every push to `main` | waits until Vercel **and** Render run that commit, then runs the full client flow on the live site |
+| **Keep demo awake** | on demand (plus a best-effort schedule) | pings the site every 4 min for 1–5 h so Render does not sleep during a demo |
 | **Keep warm & monitor** | about every 10 min, plus a daily full run | read-only probe of the live site (health, sign-in, schedule rules, doctor queue, admin lists); a red run = something is wrong now |
+
+Two further tools run in CI and can be pointed at any deployment:
+- `tools/api_audit.py` calls **every backend endpoint** (read from `/openapi.json`) as signed-out / patient / doctor / admin, with real ids, unknown ids and
+  hostile bodies (wrong types, huge, invalid JSON), and fails on any 5xx, any non-JSON error, any data returned to a signed-out caller or any role leak.
+- `tools/site_audit.py` fetches every page and every script / stylesheet / image the pages use, plus the camera's face-detection files, and checks that every
+  `/api/...` call in the shipped JavaScript maps to a real backend route.
 
 `tools/live_probe.py` checks what actually went wrong in this project before: canned or fabricated results, accounts that can be entered
 without the password, a schedule that breaks the clinic rules (Mon–Fri 10:00–19:00, 20-minute slots, lunch + tea break), data one

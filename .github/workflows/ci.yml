@@ -81,6 +81,12 @@ jobs:
       - name: Client flow through the gateway (sign up, scan, book, doctor review, plan)
         run: python tools/live_probe.py --base http://127.0.0.1:3001 --mode full --wait 60
 
+      - name: Site audit (every page, script, stylesheet, image and the camera's face-detection files; frontend API calls vs backend routes)
+        run: python tools/site_audit.py --base http://127.0.0.1:3001 --openapi http://127.0.0.1:8010/openapi.json
+
+      - name: API audit (every endpoint as signed-out / patient / doctor / admin, with real, unknown and hostile input)
+        run: python tools/api_audit.py --api http://127.0.0.1:8010 --base http://127.0.0.1:3001 --wait 60
+
       - name: Regression tests (rules, roles, journey, scheduling, double-booking race)
         run: python tests/run_all.py
 

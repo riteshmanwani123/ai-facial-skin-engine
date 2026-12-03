@@ -1,7 +1,7 @@
 import httpx, json, sys
 from datetime import datetime, timedelta, date, time, timezone
 import database as db, scheduling as S, auth
-B="http://127.0.0.1:8010"
+B=__import__("os").environ.get("CLARITY_TEST_API", "http://127.0.0.1:8010")
 ok=lambda c,m: print(("PASS " if c else "FAIL ")+m)
 
 cfg=S.config(); ok(cfg["slots_per_hour"]==3 and cfg["slots_per_day"]==23, f"config: 3/hour, {cfg['slots_per_day']} bookable/day (27 minus 4 break slots)")
