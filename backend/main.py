@@ -1126,6 +1126,30 @@ def admin_schedule_summary(request: Request, date: str | None = None):
         raise HTTPException(e.status, str(e))
 
 
+@app.post("/api/admin/patients/{pid}/reset-journey")
+def reset_demo_patient(pid: str, request: Request):
+    """Admin: put a DEMO patient back at the start (fresh scan) between demonstrations. Refuses real patients (403)."""
+    admin = require_roles(request, "admin")
+    if not db.get_patient(pid):
+        raise HTTPException(404, "not found")
+    try:
+        return {"success": True, **db.reset_patient_journey(pid, actor=admin["email"])}
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+
+
+@app.get("/api/admin/demo-patients")
+def demo_patients(request: Request):
+    require_roles(request, "admin")
+    out = []
+    for email in db.DEMO_PATIENT_EMAILS:
+        u = db.get_user_by_email(email)
+        if u and u.get("patient_id"):
+            st = journey.state_for_patient(u["patient_id"], db)
+            out.append({"patient_id": u["patient_id"], "email": email, "name": u["full_name"], "stage": st["stage"]})
+    return {"demo_patients": out}
+
+
 @app.get("/api/admin/users")
 def admin_users(request: Request, role: str | None = None):
     """All accounts with their unique IDs and roles (never password hashes)."""

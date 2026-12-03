@@ -136,6 +136,21 @@
     }
     document.getElementById('users-role').addEventListener('change', loadUsers);
 
+    // ------------------------------------------------------------- demo patient reset
+    const STAGE_TEXT = { new: 'Fresh — ready to scan', report: 'Has a scan, not yet consulted', payment: 'Booking a consultation', pending: 'Waiting for the doctor', completed: 'Plan received (check-ins pending)' };
+    function loadDemoPatients() {
+        api('/api/admin/demo-patients').then(d => {
+            const tb = document.getElementById('demo-tbody');
+            tb.innerHTML = d.demo_patients.length ? d.demo_patients.map(p => `<tr><td>${esc(p.name)} <span class="muted">${esc(p.email)}</span></td><td>${esc(STAGE_TEXT[p.stage] || p.stage)}</td>
+                <td><button class="btn btn-secondary btn-small" data-reset="${esc(p.patient_id)}" ${p.stage === 'new' ? 'disabled' : ''}>Reset to fresh</button></td></tr>`).join('')
+                : '<tr><td colspan="3" class="empty-note">No demo patient exists.</td></tr>';
+            tb.querySelectorAll('[data-reset]').forEach(btn => btn.onclick = () => {
+                if (!confirm('Erase this demo patient\'s scan, consultation and appointment so it starts fresh? (Real patients are never affected.)')) return;
+                api(`/api/admin/patients/${btn.dataset.reset}/reset-journey`, { method: 'POST' }).then(() => { loadDemoPatients(); loadAppointments(); loadCapacity(capWeek && capWeek.week_start); }).catch(err => alert(err.message));
+            });
+        }).catch(() => { });
+    }
+
     document.getElementById('block-form').addEventListener('submit', e => {
         e.preventDefault();
         const errBox = document.getElementById('block-error');
@@ -161,5 +176,6 @@
         loadCapacity();
         loadAppointments();
         loadUsers();
+        loadDemoPatients();
     })();
 })();

@@ -499,6 +499,35 @@ def list_patients(search=None, limit=200):
         return [_row(r) for r in c.execute(q, args).fetchall()]
 
 
+# Accounts that exist only for demonstrations. "Reset" may be used on these and on nothing else.
+DEMO_PATIENT_EMAILS = ("amantadikademo@gmail.com",)
+
+
+def is_demo_patient(pid):
+    with connect() as c:
+        r = c.execute("SELECT 1 FROM users WHERE patient_id = %s AND role = 'patient' AND email = ANY(%s)", (pid, list(DEMO_PATIENT_EMAILS))).fetchone()
+    return bool(r)
+
+
+def reset_patient_journey(pid, actor="admin"):
+    """Wipes a DEMO patient's scans, consultations, appointments and check-ins (not the login or the patient record) so the next
+    demo starts at a fresh scan. Refuses anything that is not a demo account."""
+    if not is_demo_patient(pid):
+        raise PermissionError("Only demo accounts can be reset")
+    with connect() as c:
+        paths = [r["image_path"] for r in c.execute("SELECT image_path FROM scans WHERE patient_id = %s", (pid,)).fetchall()]
+        paths += [r["image_path"] for r in c.execute("SELECT v.image_path FROM scan_views v JOIN scans s ON s.id = v.scan_id WHERE s.patient_id = %s", (pid,)).fetchall()]
+        n_con = c.execute("DELETE FROM consultations WHERE patient_id = %s", (pid,)).rowcount
+        n_scan = c.execute("DELETE FROM scans WHERE patient_id = %s", (pid,)).rowcount
+        audit("reset_demo", "patient", pid, actor, {"consultations": n_con, "scans": n_scan}, conn=c)
+    for rel in paths:
+        try:
+            storage.delete_image(rel)
+        except Exception:
+            pass
+    return {"consultations_removed": n_con, "scans_removed": n_scan}
+
+
 def delete_patient(pid, actor="system", delete_images=True):
     """Right-to-erasure: removes the patient, their login, consultations (with appointments and check-ins), scans,
     annotations and images. Order matters: consultations reference scans, so they go first."""

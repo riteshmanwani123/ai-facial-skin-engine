@@ -128,6 +128,15 @@ export default function AdminPage() {
 
         <section className="card" style={{ marginTop: 20 }}>
           <div className="card-header">
+            <div className="eyebrow">Demonstrations</div>
+            <h2>Reset the demo patient</h2>
+            <p>The pre-made demo patient (the one-click &quot;Patient Portal&quot; sign-in) scans once and then follows the consultation. After a demo, reset it so the next visitor starts at a fresh scan. Only demo accounts can be reset — never a real patient.</p>
+          </div>
+          <div className="table-wrap"><table className="clinic-table"><thead><tr><th>Demo patient</th><th>Currently at</th><th></th></tr></thead><tbody id="demo-tbody"></tbody></table></div>
+        </section>
+
+        <section className="card" style={{ marginTop: 20 }}>
+          <div className="card-header">
             <div className="eyebrow">Roles &amp; IDs</div>
             <h2>All accounts</h2>
             <p>Every account has a unique ID and one role: patient (PT-), doctor (DR-) or admin (AD-). Patients also have a record number (CL-).</p>
