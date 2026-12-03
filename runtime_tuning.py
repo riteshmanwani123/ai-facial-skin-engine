@@ -28,10 +28,15 @@ def cpu_quota():
     return None
 
 
-def apply():
+def _threads():
     forced = os.environ.get("CLARITY_THREADS")
     quota = cpu_quota()
-    n = int(forced) if forced and forced.isdigit() else (1 if quota is not None and quota < 1.5 else None)
+    return (int(forced) if forced and forced.isdigit() else (1 if quota is not None and quota < 1.5 else None)), quota
+
+
+def apply():
+    """OpenCV thread count. (PyTorch is handled by apply_torch() once it has been imported in the background.)"""
+    n, quota = _threads()
     if n is None:
         return None
     try:
@@ -39,11 +44,19 @@ def apply():
         cv2.setNumThreads(n)
     except Exception:
         pass
+    print(f"[runtime] CPU allowance {quota if quota is not None else 'unknown'} cores -> using {n} thread(s) for OpenCV")
+    return n
+
+
+def apply_torch():
+    n, _ = _threads()
+    if n is None:
+        return None
     try:
         import torch
         torch.set_num_threads(n)
-        torch.set_num_interop_threads(1) if n == 1 else None
+        if n == 1:
+            torch.set_num_interop_threads(1)
     except Exception:
         pass
-    print(f"[runtime] CPU allowance {quota if quota is not None else 'unknown'} cores -> using {n} thread(s) for OpenCV/PyTorch")
     return n

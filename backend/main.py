@@ -36,7 +36,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 import database as db
 from psycopg import errors as pg_errors
-from ml_service import MLService, SKIN_TYPES
+SKIN_TYPES = ["dry", "oily", "normal", "combination"]    # same list as ml_service.SKIN_TYPES, kept here so importing it does not pull in torch
 from dermatology_rules import generate_skincare_routine, DOCTOR_NETWORK
 import consultation_ai
 import dr_tanya_products
@@ -109,7 +109,58 @@ app.add_middleware(
 )
 
 runtime_tuning.apply()          # before any image/model work: right-size thread pools for small containers
-ml = MLService()
+
+
+class MLHandle:
+    """The model service, imported and started in the background.
+
+    Importing torch + transformers + peft takes ~4 s on a laptop and over a minute on a tiny hosted CPU, and until now the web
+    server could not even open its port before that finished — so after the host's free-tier sleep, sign-in and the doctor pages
+    waited for the AI libraries too. Now the API is up immediately and anything that needs the model waits for it (up to
+    ML_WAIT_S), answering a retry-safe 503 if it is still not ready."""
+    ML_WAIT_S = 90
+
+    def __init__(self):
+        self._svc = None
+        self._ready = threading.Event()
+        threading.Thread(target=self._boot, name="ml-import", daemon=True).start()
+
+    def _boot(self):
+        try:
+            from ml_service import MLService
+            self._svc = MLService()
+            runtime_tuning.apply_torch()
+        except Exception as e:
+            import traceback
+            print(f"[ml] analysis engine failed to start: {type(e).__name__}: {e}")
+            traceback.print_exc()
+        finally:
+            self._ready.set()
+
+    @property
+    def ready(self):
+        return self._ready.is_set() and self._svc is not None
+
+    def status(self):
+        """Non-blocking summary for /health."""
+        if not self._ready.is_set():
+            return {"loaded": False, "loading": True, "version": None, "error": "analysis engine is starting"}
+        if self._svc is None:
+            return {"loaded": False, "loading": False, "version": None, "error": "analysis engine failed to start"}
+        svc = self._svc
+        return {"loaded": svc.model is not None, "loading": bool(getattr(svc, "_loading", False)), "version": svc.version,
+                "error": getattr(svc, "last_error", None)}
+
+    def __getattr__(self, name):                 # only reached for names this class does not define
+        if name.startswith("_"):
+            raise AttributeError(name)
+        if not self._ready.wait(timeout=self.ML_WAIT_S) or self._svc is None:
+            raise HTTPException(503, "The analysis engine is starting up. Please try again in a few seconds.",
+                                headers={"x-clarity-retry": "safe", "retry-after": "5"})
+        return getattr(self._svc, name)
+
+
+ml = MLHandle()
 
 
 _STARTED_AT = time.time()
@@ -123,16 +174,17 @@ def health():
     engine is serving scans: the trained DINOv2 model, or the lighter computer-vision fallback (when the model could not be
     loaded on this machine — usually not enough memory). Uptime monitors and the deploy pipeline read this."""
     db_ok = db.is_healthy()
-    loaded = getattr(ml, "model", None) is not None
+    m = ml.status()
+    loaded = m["loaded"]
     return {
         "status": "healthy" if db_ok else "waiting_for_database",
         "service": "Clarity AI Face Engine API",
         "database": "connected" if db_ok else "unreachable_or_not_configured",
-        "model_version": getattr(ml, "version", None),
+        "model_version": m["version"],
         "model_loaded": loaded,
-        "model_loading": bool(getattr(ml, "_loading", False)),
+        "model_loading": m["loading"],
         "engine": "trained-model" if loaded else "cv-fallback",
-        "model_error": None if loaded else (getattr(ml, "last_error", None) or "model not loaded yet")[:300],
+        "model_error": None if loaded else (m["error"] or "model not loaded yet")[:300],
         "commit": (os.environ.get("RENDER_GIT_COMMIT") or os.environ.get("GIT_COMMIT") or "")[:12] or None,
         "uptime_s": int(time.time() - _STARTED_AT),
     }
@@ -144,7 +196,7 @@ def champion_watcher():
         time.sleep(30)
         try:
             ch = db.get_champion()
-            if ch and ml.model is not None and ch["version"] != ml.version:
+            if ch and ml.ready and ml.model is not None and ch["version"] != ml.version:
                 print(f"[ml_service] new champion {ch['version']} detected — reloading")
                 ml.ensure_loaded(force=True)
         except Exception as e:  # never kill the server
