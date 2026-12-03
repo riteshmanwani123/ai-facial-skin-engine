@@ -65,6 +65,12 @@ bid,_=S.add_block("2026-10-22",start_time="10:00",end_time="12:00",doctor_id=tmp
 t2=slot_at(date(2026,10,22),"10:20")
 x=S.book(cons[2]['id'],pats[2]['id'],t2,now=now); ok(x['doctor_id']!=tmp_doc['id'], "doctor on leave is never assigned")
 S.delete_block(bid,actor="test")
+# the default view never opens on a week with nothing to book (weekend / after hours)
+IST=S.TZ
+for label,dt,first in (("Saturday",datetime(2026,12,5,12,0,tzinfo=IST),"2026-12-07"),("Sunday",datetime(2026,12,6,9,0,tzinfo=IST),"2026-12-07"),
+                       ("Friday after hours",datetime(2026,12,4,20,30,tzinfo=IST),"2026-12-07"),("Thursday midday",datetime(2026,12,3,13,0,tzinfo=IST),"2026-11-30")):
+    w=S.week(None,now=dt.astimezone(timezone.utc)); ok(w["week_start"]==first and sum(d["available"] for d in w["days"])>0, f"{label}: picker opens on the week of {w['week_start']} with {sum(d['available'] for d in w['days'])} open slots")
+w=S.week("2026-11-30",now=datetime(2026,12,5,12,0,tzinfo=IST).astimezone(timezone.utc)); ok(w["week_start"]=="2026-11-30","a specific past week can still be asked for explicitly")
 # cleanup
 with db.connect() as c:
     for p in pats: c.execute("delete from consultations where patient_id=%s",(p['id'],))

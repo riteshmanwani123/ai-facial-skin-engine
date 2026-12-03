@@ -211,6 +211,10 @@ def week(date_str=None, now=None):
         days.append({"date": d.isoformat(), "weekday": f"{d:%a}", "label": f"{d:%a} {d.day} {d:%b}", "day": d.day, "month": f"{d:%b}",
                      "available": avail, "closed_reason": closed_reason, "is_today": d == today, "items": items,
                      "past": bool(slot_states) and all(x in ("past", "later") for x in slot_states)})
+    if date_str is None and not any(d["available"] for d in days) and mon + timedelta(days=7) <= last_ok:
+        # The default view (no date asked for) must never open on a week with nothing to book — e.g. at the weekend or on a
+        # weekday evening after the last slot, when the current week is entirely in the past. Start on the next week instead.
+        return week((mon + timedelta(days=7)).isoformat(), now=now)
     prev_mon = mon - timedelta(days=7)
     return {
         "week_start": mon.isoformat(), "days": days, "tz_label": TZ_LABEL, "slot_minutes": SLOT_MIN,

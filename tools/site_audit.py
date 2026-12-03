@@ -33,6 +33,8 @@ MUST_HAVE = {   # files a working scan cannot do without, and what they must be 
 }
 ATTR = re.compile(r'(?:src|href)=["\']([^"\'#]+)["\']')
 CSS_URL = re.compile(r'url\(["\']?([^)"\']+)["\']?\)')
+ID_LOOKUP = re.compile(r"""getElementById\(\s*['"]([A-Za-z0-9_\-]+)['"]\s*\)""")
+ID_DEFINED = re.compile(r"""\bid=\\?["']([A-Za-z0-9_\-]+)\\?["']|\.id\s*=\s*['"]([A-Za-z0-9_\-]+)['"]|\bid:\s*['"]([A-Za-z0-9_\-]+)['"]""")
 API_LITERAL = re.compile(r"""['"`](/api/[A-Za-z0-9_\-/${}.:?=&]*)""")
 
 
@@ -54,6 +56,7 @@ def main():
     a = ap.parse_args()
     base = a.base.rstrip("/")
     problems, seen, js_files, ok = [], {}, set(), 0
+    page_html, page_js = {}, {}
 
     def check(path, expect_type=None, min_size=1, where=""):
         nonlocal ok
@@ -76,6 +79,8 @@ def main():
         if body is None:
             continue
         html = body.decode("utf-8", "replace")
+        page_html[p] = html
+        page_js[p] = sorted({r.split("?")[0] for r in ATTR.findall(html) if r.startswith("/js/") and r.split("?")[0].endswith(".js")})
         for ref in set(ATTR.findall(html)):
             if ref.startswith(("http://", "https://")) and not ref.startswith(base):
                 continue                                   # third-party (Google Fonts, Font Awesome) are not ours to serve
@@ -97,6 +102,26 @@ def main():
     for path, (typ, size) in MUST_HAVE.items():
         check(path, typ or None, size, where="camera / shared files")
 
+    # ---- every element a page's scripts look up by id must exist in the page (or be created by the scripts themselves)
+    looked_up = 0
+    for page, scripts in page_js.items():
+        html_ids = set(re.findall(r'\bid="([^"]+)"', page_html[page]))
+        sources = {sc: seen.get(urllib.parse.urljoin(base + "/", sc.lstrip("/")) + "") for sc in scripts}
+        sources = {sc: seen.get(next((u for u in seen if u.split("?")[0].endswith(sc)), "")) for sc in scripts}
+        made = set()
+        for src in sources.values():
+            if src:
+                for m in ID_DEFINED.findall(src.decode("utf-8", "replace")):
+                    made.update(x for x in m if x)
+        for sc, src in sources.items():
+            if not src:
+                continue
+            for el in sorted(set(ID_LOOKUP.findall(src.decode("utf-8", "replace")))):
+                looked_up += 1
+                if el not in html_ids and el not in made:
+                    problems.append(f"{page}: {sc.rsplit('/', 1)[-1]} looks up element #{el}, which the page does not contain")
+
+    print(f"  checked {looked_up} element lookups across {len(page_js)} pages")
     # ---- the frontend's API calls versus the backend's real routes
     routes = None
     openapi = a.openapi if a.openapi is not None else (base.replace("vercel.app", "onrender.com") + "/openapi.json" if "vercel.app" in base else None)   # --openapi "" skips the check
