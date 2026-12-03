@@ -12,8 +12,8 @@
     window.__clarityNet = true;
     const realFetch = window.fetch.bind(window);
     const RETRY_STATUS = new Set([429, 502, 503, 504]);
-    const MAX_ATTEMPTS = 7;
-    const MAX_TOTAL_MS = 100000;
+    const MAX_ATTEMPTS = 10;
+    const MAX_TOTAL_MS = 210000;   // a cold backend can take two minutes or more to boot
     const sleep = ms => new Promise(r => setTimeout(r, ms));
 
     let banner = null, waiting = 0;

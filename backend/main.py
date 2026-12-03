@@ -32,9 +32,10 @@ sys.path.insert(0, ROOT)
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 import database as db
+from psycopg import errors as pg_errors
 from ml_service import MLService, SKIN_TYPES
 from dermatology_rules import generate_skincare_routine, DOCTOR_NETWORK
 import consultation_ai
@@ -54,6 +55,50 @@ LEARNING_ENABLED = os.environ.get("CLARITY_LEARNING", "0") == "1"
 CORS_ORIGINS = [o.strip() for o in os.environ.get("CLARITY_CORS_ORIGINS", "http://localhost:3001,https://localhost:3001").split(",") if o.strip()]
 
 app = FastAPI(title="Clarity AI Face Engine API")
+
+MAX_BODY_BYTES = 25 * 1024 * 1024
+
+
+class ReadWholeBodyFirst:
+    """Reads the entire request body before any handler runs, then replays it.
+
+    Many handlers reject a caller early (401/403/404) without touching the body. If the client is still sending a multi-megabyte
+    photo upload when the server answers and closes, the connection is reset and the answer is lost, so a patient whose session
+    expired saw "took too long" instead of being sent to sign in. Consuming the upload first makes every answer arrive intact."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] in ("GET", "HEAD", "OPTIONS"):
+            return await self.app(scope, receive, send)
+        chunks, size, more = [], 0, True
+        while more:
+            msg = await receive()
+            if msg["type"] == "http.disconnect":
+                return
+            part = msg.get("body", b"")
+            size += len(part)
+            if size > MAX_BODY_BYTES:
+                body = b'{"detail":"That upload is too large.","code":"too_large"}'
+                await send({"type": "http.response.start", "status": 413, "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
+                await send({"type": "http.response.body", "body": body})
+                return
+            chunks.append(part)
+            more = msg.get("more_body", False)
+        data, delivered = b"".join(chunks), False
+
+        async def replay():
+            nonlocal delivered
+            if not delivered:
+                delivered = True
+                return {"type": "http.request", "body": data, "more_body": False}
+            return await receive()
+
+        await self.app(scope, replay, send)
+
+
+app.add_middleware(ReadWholeBodyFirst)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
@@ -158,7 +203,8 @@ async def read_image_and_fields(request: Request):
         except json.JSONDecodeError:
             body = {}
     img = None
-    if "image_base64" in body:
+    body = clean_body(body)
+    if isinstance(body.get("image_base64"), str):
         b64_str = body["image_base64"].split(",")[-1]
         img = Image.open(io.BytesIO(base64.b64decode(b64_str)))
         img = ImageOps.exif_transpose(img).convert("RGB")
@@ -169,18 +215,70 @@ async def read_image_and_fields(request: Request):
     return img, body
 
 
+# Fields the handlers use as text / ids. A client (or a hostile script) may send a number, list or object instead; that must be a
+# clean "missing/invalid" answer, never a crash. Everything else is passed through untouched.
+TEXT_FIELDS = {"scan_id", "patient_id", "consultation_id", "doctor_id", "slot_start", "date", "date_from", "date_to", "start_time",
+               "end_time", "email", "password", "full_name", "sex", "previous_skin_condition", "reason", "symptoms", "diagnosis",
+               "cure", "prescription", "previous_condition", "verified_skin_type", "notes", "annotator", "view"}
+OBJECT_FIELDS = {"severity", "verified_severity", "intake", "client_redaction", "extra_views"}
+
+
+def clean_body(obj):
+    """Always a dict; text fields are str/None; object fields are dicts."""
+    if not isinstance(obj, dict):
+        return {}
+    out = {}
+    for k, v in obj.items():
+        if k in TEXT_FIELDS:
+            out[k] = v if (v is None or isinstance(v, str)) else (str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else "")
+        elif k in OBJECT_FIELDS:
+            out[k] = v if isinstance(v, dict) else {}
+        else:
+            out[k] = v
+    return out
+
+
+def severity_dict(d):
+    """{attribute: 0..5 float} from a client-supplied object; values that are not numbers are ignored."""
+    out = {}
+    if isinstance(d, dict):
+        for k, v in d.items():
+            if v is None or v == "":
+                continue
+            try:
+                out[str(k)] = float(np.clip(float(v), 0, 5))
+            except (TypeError, ValueError):
+                continue
+    return out
+
+
 async def json_body(request: Request):
     raw = await request.body()
     if not raw:
         return {}
     try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
+        return clean_body(json.loads(raw))
+    except (ValueError, RecursionError):
         return {}
 
 
 def actor(request: Request, body: dict):
     return request.headers.get("X-Clinician") or body.get("annotator") or "clinician"
+
+
+@app.exception_handler(pg_errors.UniqueViolation)
+async def duplicate_value(request: Request, exc: Exception):
+    return JSONResponse({"detail": "That value is already in use.", "code": "duplicate"}, status_code=409)
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(request: Request, exc: Exception):
+    """Anything we did not anticipate still answers in JSON (never the framework's plain-text page), is logged with its
+    traceback, and tells the person to retry rather than showing internals."""
+    import traceback
+    print(f"[error] {request.method} {request.url.path}: {type(exc).__name__}: {exc}")
+    traceback.print_exc()
+    return JSONResponse({"detail": "Something went wrong on our side. Please try again in a moment.", "code": "server_error"}, status_code=500)
 
 
 def overall_score(sev):
@@ -598,7 +696,26 @@ def get_patient(pid: str, request: Request):
 async def patch_patient(pid: str, request: Request):
     require_roles(request, "admin")
     body = await json_body(request)
-    return db.update_patient(pid, actor=actor(request, body), **body)
+    if not db.get_patient(pid):
+        raise HTTPException(404, "not found")
+    fields = {}
+    for k in ("full_name", "mrn", "date_of_birth", "sex", "previous_skin_condition", "phone", "email", "notes"):
+        if k in body:
+            v = body[k]
+            fields[k] = v if (v is None or isinstance(v, str)) else (str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else "")
+    if "full_name" in fields and not (fields["full_name"] or "").strip():
+        raise HTTPException(400, "full_name cannot be empty")
+    if "age" in body:
+        if body["age"] in (None, ""):
+            fields["age"] = None
+        else:
+            try:
+                fields["age"] = int(body["age"])
+            except (TypeError, ValueError):
+                raise HTTPException(400, "age must be a number")
+    if "consent_research" in body:
+        fields["consent_research"] = body["consent_research"] if isinstance(body["consent_research"], (int, bool, str)) else 0
+    return db.update_patient(pid, actor=actor(request, body), **fields)
 
 
 @app.delete("/api/patients/{pid}")
@@ -712,7 +829,7 @@ async def verify_scan(sid: str, request: Request):
     st = body.get("verified_skin_type")
     if st and st not in SKIN_TYPES:
         raise HTTPException(400, f"verified_skin_type must be one of {SKIN_TYPES}")
-    sev = {k: float(np.clip(float(v), 0, 5)) for k, v in (body.get("severity") or {}).items() if v not in (None, "")}
+    sev = severity_dict(body.get("severity"))
     db.add_annotation(sid, actor(request, body), st, sev or None, body.get("notes"))
     added = learn_from_verification(sid, st, sev)
     started, msg = maybe_start_retrain()
@@ -1022,7 +1139,7 @@ async def complete_consultation(cid: str, request: Request):
     st = body.get("verified_skin_type")
     if st and st not in SKIN_TYPES:
         raise HTTPException(400, f"verified_skin_type must be one of {SKIN_TYPES}")
-    sev = {k: float(np.clip(float(v), 0, 5)) for k, v in (body.get("verified_severity") or {}).items() if v not in (None, "")}
+    sev = severity_dict(body.get("verified_severity"))
     try:
         followup_days = int(body.get("followup_days") or 30)
     except (TypeError, ValueError):

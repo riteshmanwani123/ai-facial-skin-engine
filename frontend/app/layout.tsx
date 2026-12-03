@@ -14,7 +14,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         <script dangerouslySetInnerHTML={{ __html: `window.CLARITY_CONFIG=${JSON.stringify({ demoButtons: DEMO_BUTTONS })};` }} />
         {/* eslint-disable-next-line @next/next/no-sync-scripts */}
-        <script src="/js/clarity-net.js?v=20261130" />
+        <script src="/js/clarity-net.js?v=20261203" />
         <link
           rel="stylesheet"
           href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Playfair+Display:wght@500;600;700&family=Lora:ital,wght@0,400;0,500;0,600;1,400&display=swap"

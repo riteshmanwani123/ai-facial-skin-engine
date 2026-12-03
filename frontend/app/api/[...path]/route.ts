@@ -1,3 +1,5 @@
+import http from "node:http";
+import https from "node:https";
 import { NextRequest, NextResponse } from "next/server";
 
 // =============================================================================
@@ -25,7 +27,7 @@ const TOTAL_BUDGET_MS = 57_000;      // stay under maxDuration so we can still a
 const WAKE_BUDGET_MS = 30_000;       // how long we are willing to wait for a sleeping backend before the real call
 const WARM_FOR_MS = 45_000;          // after a healthy answer, skip the wake check for this long
 const EDGE_STATUSES = new Set([429, 502, 503, 504]);
-const CONNECT_ERRORS = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"]);
+const CONNECT_ERRORS = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ETIMEDOUT", "EHOSTUNREACH", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
 const HOP_BY_HOP = new Set(["host", "connection", "keep-alive", "transfer-encoding", "te", "upgrade", "proxy-authorization",
   "proxy-authenticate", "content-length", "content-encoding", "accept-encoding", "x-forwarded-host", "x-forwarded-proto",
   "x-forwarded-port", "x-forwarded-for", "x-real-ip", "x-vercel-id", "x-vercel-forwarded-for", "x-vercel-ip-city",
@@ -44,14 +46,42 @@ function problem(status: number, detail: string, code: string, retry: "safe" | "
   });
 }
 
-async function timedFetch(url: string, init: RequestInit, ms: number): Promise<Response> {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), Math.max(1_000, ms));
-  try {
-    return await fetch(url, { ...init, signal: ctrl.signal, redirect: "manual", cache: "no-store" });
-  } finally {
-    clearTimeout(timer);
-  }
+/**
+ * One HTTP request to the backend over a FRESH connection (no keep-alive pool).
+ * Node's fetch re-uses pooled sockets; when the backend or its proxy has already closed an idle one, a POST dies with "other
+ * side closed" and cannot be retried safely — which is exactly the intermittent 504 a patient saw mid-flow. A new connection per
+ * call costs a TLS handshake (~100-300 ms) and removes that failure mode entirely: any error now means this request really failed.
+ */
+function timedFetch(url: string, init: { method?: string; headers?: Headers; body?: ArrayBuffer }, ms: number): Promise<Response> {
+  const u = new URL(url);
+  const lib = u.protocol === "https:" ? https : http;
+  return new Promise<Response>((resolve, reject) => {
+    const headers: Record<string, string> = {};
+    init.headers?.forEach((v, k) => { headers[k] = v; });
+    const body = init.body ? Buffer.from(init.body) : undefined;
+    if (body) headers["content-length"] = String(body.length);
+    headers["connection"] = "close";
+    const req = lib.request({
+      protocol: u.protocol, hostname: u.hostname, port: u.port || undefined, path: u.pathname + u.search,
+      method: init.method || "GET", headers, agent: false,
+    }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (c: Buffer) => chunks.push(c));
+      res.on("error", reject);
+      res.on("aborted", () => reject(Object.assign(new Error("response aborted"), { code: "ECONNRESET" })));
+      res.on("end", () => {
+        const h = new Headers();
+        for (let i = 0; i + 1 < res.rawHeaders.length; i += 2) h.append(res.rawHeaders[i], res.rawHeaders[i + 1]); // keeps every Set-Cookie
+        const status = res.statusCode || 502;
+        const noBody = status === 204 || status === 304 || (init.method || "GET") === "HEAD";
+        resolve(new Response(noBody ? null : Buffer.concat(chunks), { status, statusText: res.statusMessage, headers: h }));
+      });
+    });
+    req.setTimeout(Math.max(1_000, ms), () => req.destroy(Object.assign(new Error("backend did not answer in time"), { code: "BACKEND_TIMEOUT" })));
+    req.on("error", reject);
+    if (body) req.write(body);
+    req.end();
+  });
 }
 
 function errorCode(e: unknown): string {
@@ -73,7 +103,7 @@ async function wakeBackend(until: number): Promise<{ ok: boolean; health: Record
   let health: Record<string, unknown> | null = null;
   while (Date.now() < until) {
     try {
-      const r = await timedFetch(`${API_BASE}/health`, { headers: { accept: "application/json" } }, Math.min(12_000, until - Date.now()));
+      const r = await timedFetch(`${API_BASE}/health`, { headers: new Headers({ accept: "application/json" }) }, Math.min(12_000, until - Date.now()));
       if (r.ok && !isEdgeError(r)) {
         health = (await r.json().catch(() => null)) as Record<string, unknown> | null;
         if (health && health.status === "healthy") {
@@ -124,7 +154,7 @@ async function health(): Promise<NextResponse> {
   let backend = w.health;
   if (w.ok && !backend) {
     try {
-      const r = await timedFetch(`${API_BASE}/health`, { headers: { accept: "application/json" } }, 8_000);
+      const r = await timedFetch(`${API_BASE}/health`, { headers: new Headers({ accept: "application/json" }) }, 8_000);
       backend = (await r.json().catch(() => null)) as Record<string, unknown> | null;
     } catch { /* reported below */ }
   }
@@ -174,6 +204,7 @@ async function proxy(req: NextRequest, segments: string[]): Promise<NextResponse
       resp = await timedFetch(url, { method, headers, body }, remaining);
     } catch (e) {
       const code = errorCode(e);
+      console.error(`[gateway] ${method} /api/${segments.join("/")} -> backend error ${code}: ${(e as Error)?.message}`);   // visible in Vercel logs
       if (idempotent || CONNECT_ERRORS.has(code)) {   // a read, or the request never left: nothing was done, so retrying is safe
         lastHealthyAt = 0;
         const again = await wakeBackend(Math.min(deadline - 2_500, Date.now() + WAKE_BUDGET_MS));
