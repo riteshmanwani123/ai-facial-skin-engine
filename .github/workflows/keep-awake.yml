@@ -1,14 +1,23 @@
 name: Keep demo awake
 
-# Free Render servers sleep after ~15 idle minutes and the first visitor then waits about a minute. Start this before a client demo
-# (Actions -> "Keep demo awake" -> Run workflow, choose how many hours): it pings the site every 4 minutes for that long.
-# GitHub's own cron is too unreliable to do this alone, so the scheduled trigger below is only a best-effort extra.
+# Free Render servers sleep after ~15 idle minutes and the first visitor then waits about a minute. This pings the site every 4
+# minutes. GitHub's own cron is too unreliable to do this alone, so each run starts the next one just before it ends (GitHub allows
+# a workflow to start itself with workflow_dispatch), which keeps the demo awake around the clock once any run has been started.
+#
+# Start it:  Actions -> "Keep demo awake" -> Run workflow (the scheduled trigger below also restarts it if the chain ever breaks).
+# Stop it:   set the repository variable KEEP_AWAKE_CHAIN to "off" (Settings -> Secrets and variables -> Actions -> Variables);
+#            the running link finishes and nothing follows. Or choose "no" for keep_going when starting a one-off run.
 on:
   workflow_dispatch:
     inputs:
       hours:
         description: "Hours to keep the demo awake (1-5)"
         default: "5"
+      keep_going:
+        description: "Start the next run when this one ends (yes = stays awake continuously, no = one-off)"
+        type: choice
+        options: ["yes", "no"]
+        default: "yes"
   schedule:
     - cron: "17 */5 * * *"
 
@@ -18,6 +27,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: write      # only used to start the next run of this same workflow
 
 env:
   LIVE_BASE: https://ai-facial-skin-engine.vercel.app
@@ -36,3 +46,8 @@ jobs:
             curl -s -m 150 -o /dev/null -w "$(date +%T)  HTTP %{http_code}  %{time_total}s\n" "$LIVE_BASE/api/health" || echo "$(date +%T)  ping failed"
             sleep 240
           done
+      - name: Start the next run so the demo stays awake
+        if: ${{ inputs.keep_going != 'no' && vars.KEEP_AWAKE_CHAIN != 'off' }}
+        run: gh workflow run keep-awake.yml --repo "$GITHUB_REPOSITORY" --ref "${{ github.ref_name }}" -f hours=5 -f keep_going=yes
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -40,8 +40,10 @@ Both hosts auto-deploy from `main`.
 Free Render sleeps after 15 minutes without traffic; the first visitor then waits ~1 minute. The wake-up handling above makes that
 wait look like a loading screen, but for a client demo avoid it altogether:
 1. **Best:** use a paid Render instance (no sleeping). It also has the memory for the real AI model (see below).
-2. **Free, one click:** GitHub → Actions → **Keep demo awake** → *Run workflow* → choose 1–5 hours. It pings the site every 4 minutes for that long
-   (start it ~10 minutes before the demo; it needs no account or secret).
+2. **Free, one click:** GitHub → Actions → **Keep demo awake** → *Run workflow*. It pings the site every 4 minutes for 5 hours, then starts
+   the next run by itself, so once started the demo stays awake continuously (no account or secret needed). To stop it, set the repository
+   variable `KEEP_AWAKE_CHAIN` to `off` (Settings → Secrets and variables → Actions → Variables) or pick `keep_going: no` for a one-off run.
+   If the chain is ever broken (run cancelled, Actions disabled) its schedule restarts it within hours, or just run it again.
 3. **Free, set-and-forget:** an external monitor (UptimeRobot / cron-job.org, 5-minute interval) on `https://ai-facial-skin-engine.vercel.app/api/health`.
 4. The scheduled *Keep warm & monitor* workflow also pings, but GitHub delays scheduled runs (often by hours on quiet repos), so don't rely on it alone.
 
@@ -57,7 +59,7 @@ Set `CLARITY_MODEL_MIN_FREE_MB` to change the memory the loader insists on (defa
 |---|---|---|
 | **CI** | every push / PR | builds the site, starts PostgreSQL + FastAPI + the production Next.js server, runs the full client flow *through the gateway* (`tools/live_probe.py --mode full`) and all regression tests (`tests/run_all.py`) |
 | **Verify deployment** | every push to `main` | waits until Vercel **and** Render run that commit, then runs the full client flow on the live site |
-| **Keep demo awake** | on demand (plus a best-effort schedule) | pings the site every 4 min for 1–5 h so Render does not sleep during a demo |
+| **Keep demo awake** | on demand, then it renews itself (plus a best-effort schedule) | pings the site every 4 min and starts the next run before it ends, so Render does not sleep |
 | **Keep warm & monitor** | about every 10 min, plus a daily full run | read-only probe of the live site (health, sign-in, schedule rules, doctor queue, admin lists); a red run = something is wrong now |
 
 Two further tools run in CI and can be pointed at any deployment:
