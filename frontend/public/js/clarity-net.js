@@ -22,7 +22,7 @@
         if (!banner) {
             banner = document.createElement('div');
             banner.setAttribute('role', 'status');
-            banner.style.cssText = 'position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:99999;max-width:92vw;' +
+            banner.style.cssText = 'visibility:visible;position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:99999;max-width:92vw;' +
                 'background:#1a1a1a;color:#fff;font:13px/1.4 Inter,system-ui,sans-serif;padding:10px 16px;border-radius:6px;' +
                 'box-shadow:0 4px 18px rgba(0,0,0,.25);display:flex;gap:10px;align-items:center';
             banner.innerHTML = '<span style="width:14px;height:14px;border:2px solid #fff;border-top-color:transparent;border-radius:50%;' +

@@ -180,6 +180,8 @@ def health():
         "status": "healthy" if db_ok else "waiting_for_database",
         "service": "Clarity AI Face Engine API",
         "database": "connected" if db_ok else "unreachable_or_not_configured",
+        # "temporary" = the configured database was unreachable at start-up; data is lost on restart (tools/start_server.py)
+        "database_storage": "temporary" if os.environ.get("CLARITY_DATABASE_IS_TEMPORARY") == "1" else "permanent",
         "model_version": m["version"],
         "model_loaded": loaded,
         "model_loading": m["loading"],

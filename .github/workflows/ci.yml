@@ -17,6 +17,30 @@ permissions:
   contents: read
 
 jobs:
+  # The image Render builds, run the worst way it can find itself: 512 MB and no reachable database.
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -q -t clarity .
+      - name: Start it with an unreachable database
+        run: |
+          docker run -d --name clarity -m 512m --memory-swap 512m -p 8010:8010 \
+            -e DATABASE_URL=postgresql://nobody:none@db.invalid:5432/none clarity
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:8010/health | grep -q '"status":"healthy"' && break; sleep 2; done
+          curl -sf http://127.0.0.1:8010/health | tee health.json; echo
+          grep -q '"database_storage":"temporary"' health.json
+      - name: Full client flow against the container
+        run: python3 tools/live_probe.py --base http://127.0.0.1:8010 --mode full --wait 120
+      - name: Memory and logs
+        if: always()
+        run: |
+          docker stats --no-stream clarity || true
+          docker inspect -f 'restarts={{.RestartCount}} oom={{.State.OOMKilled}} running={{.State.Running}}' clarity || true
+          docker logs --tail 60 clarity || true
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 45

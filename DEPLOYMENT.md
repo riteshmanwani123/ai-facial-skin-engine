@@ -47,6 +47,13 @@ wait look like a loading screen, but for a client demo avoid it altogether:
 3. **Free, set-and-forget:** an external monitor (UptimeRobot / cron-job.org, 5-minute interval) on `https://ai-facial-skin-engine.vercel.app/api/health`.
 4. The scheduled *Keep warm & monitor* workflow also pings, but GitHub delays scheduled runs (often by hours on quiet repos), so don't rely on it alone.
 
+## If the database is unreachable
+The container then starts its own small PostgreSQL (`tools/start_server.py`) so the demo keeps working. `/health` shows
+`database_storage: temporary`, and **everything saved there is lost on each restart or redeploy**. The built-in demo, doctor and
+admin accounts are recreated every time. The configured database is not touched. To go back to it, fix `DATABASE_URL` (or upgrade
+the expired database) and redeploy. Free Render PostgreSQL expires 30 days after creation, so use a paid or non-expiring one.
+`CLARITY_TEMPORARY_DB=0` turns the fallback off.
+
 ## Which AI engine is serving scans?
 `GET /api/health` → `engine`:
 - `trained-model` — the DINOv2 model is loaded (needs roughly 1 GB of free memory).
