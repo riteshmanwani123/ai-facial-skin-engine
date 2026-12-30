@@ -124,7 +124,13 @@ def main():
     print(f"  checked {looked_up} element lookups across {len(page_js)} pages")
     # ---- the frontend's API calls versus the backend's real routes
     routes = None
-    openapi = a.openapi if a.openapi is not None else (base.replace("vercel.app", "onrender.com") + "/openapi.json" if "vercel.app" in base else None)   # --openapi "" skips the check
+    openapi = a.openapi                                  # --openapi "" skips the check
+    if openapi is None and "vercel.app" in base:         # ask the gateway which backend it is using
+        s, _, body = get(base + "/api/health")
+        try:
+            openapi = "https://" + json.loads(body)["gateway"]["backend"] + "/openapi.json"
+        except Exception:
+            print(f"  (could not learn the backend address from {base}/api/health: HTTP {s} — API wiring check skipped)")
     if openapi:
         s, _, body = get(openapi)
         if s == 200:

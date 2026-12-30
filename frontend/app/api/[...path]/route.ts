@@ -89,10 +89,13 @@ function errorCode(e: unknown): string {
   return err?.cause?.code || err?.code || err?.name || "UNKNOWN";
 }
 
-// An error page produced by the host's edge/router (sleeping service, deploy in progress, rate limit) rather than by
-// our application. Application responses carry the origin-server header; the request never reached the app otherwise.
+// An error page produced by the host's edge/router (service down, deploy in progress) rather than by our application, so the
+// request never reached the app. Railway marks its own pages with x-railway-fallback; Render marks the application's
+// responses with x-render-origin-server. On any other host nothing is assumed, so a write is never repeated by guesswork.
 function isEdgeError(resp: Response): boolean {
-  return EDGE_STATUSES.has(resp.status) && !resp.headers.get("x-render-origin-server");
+  if (!EDGE_STATUSES.has(resp.status)) return false;
+  if (API_BASE.includes(".onrender.com")) return !resp.headers.get("x-render-origin-server");
+  return !!resp.headers.get("x-railway-fallback");
 }
 
 /** Polls the backend's /health until it reports healthy (or the budget runs out). */

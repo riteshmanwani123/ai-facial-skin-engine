@@ -187,7 +187,7 @@ def health():
         "model_loading": m["loading"],
         "engine": "trained-model" if loaded else "cv-fallback",
         "model_error": None if loaded else (m["error"] or "model not loaded yet")[:300],
-        "commit": (os.environ.get("RENDER_GIT_COMMIT") or os.environ.get("GIT_COMMIT") or "")[:12] or None,
+        "commit": (os.environ.get("RAILWAY_GIT_COMMIT_SHA") or os.environ.get("RENDER_GIT_COMMIT") or os.environ.get("GIT_COMMIT") or "")[:12] or None,
         "uptime_s": int(time.time() - _STARTED_AT),
     }
 
