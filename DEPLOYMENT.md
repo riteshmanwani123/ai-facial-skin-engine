@@ -1,14 +1,26 @@
 # Deployment, pipeline & runbook
 
 ```
-Browser ──► Vercel (Next.js: pages + /api gateway) ──► Render (FastAPI) ──► PostgreSQL
-              ai-facial-skin-engine.vercel.app          ai-facial-skin-engine.onrender.com
+Browser ──► Vercel (Next.js: pages + /api gateway) ──► Railway (FastAPI) ──► Railway PostgreSQL
+              ai-facial-skin-engine.vercel.app          ai-facial-skin-engine-production.up.railway.app
 ```
 
 **One source of truth:** the FastAPI backend and its PostgreSQL database. The gateway in
 `frontend/app/api/[...path]/route.ts` is a plain proxy. It never answers from its own memory and never invents data.
 (An earlier version did — it returned canned "AI results", accepted any password for an email containing "doctor"/"admin", and
 kept cases in per-instance memory, so what a patient saw and what the doctor saw could differ. That is gone.)
+
+## Current hosting (since 2026-12-30): Railway
+The sections below that mention Render describe the previous host.
+
+* Project `adventurous-bravery`: service `ai-facial-skin-engine` (builds the Dockerfile from `main`) and `Postgres`.
+  The `calm-stillness` project in the same workspace is a different application; leave it alone.
+* Service variables: `DATABASE_URL=${{Postgres.DATABASE_URL}}`, `PORT=8010`, `CLARITY_TEMPORARY_DB=0`,
+  `CLARITY_MODEL_MIN_FREE_MB=100000` (keeps the lighter engine; lower it and use a bigger plan to run the trained model).
+* Healthcheck path `/health`. No sleeping, so the keep-awake job is not needed.
+* Vercel's gateway defaults to the Railway address; `CLARITY_API_BASE` overrides it.
+* A trial workspace has a one-time $5 credit for 30 days, shared by every project in it. Upgrade to Hobby before it runs out,
+  or everything in the workspace stops.
 
 ## What the gateway does for you
 - **Sleeping backend** (free Render spins down after ~15 min): it polls `/health` and waits up to ~30 s per attempt, and the browser

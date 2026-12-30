@@ -22,7 +22,12 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60; // seconds — a 5-angle scan can take ~40 s on a small backend
 
-const API_BASE = (process.env.CLARITY_API_BASE || "https://ai-facial-skin-engine.onrender.com").replace(/\/+$/, "");
+// The backend runs on Railway. CLARITY_API_BASE overrides it (local development, CI); a setting still pointing at the retired
+// Render service is ignored.
+const RAILWAY_BACKEND = "https://ai-facial-skin-engine-production.up.railway.app";
+const configured = process.env.CLARITY_API_BASE;
+const API_BASE = (configured && !configured.includes("ai-facial-skin-engine.onrender.com") ? configured : RAILWAY_BACKEND)
+  .replace(/\/+$/, "");
 const TOTAL_BUDGET_MS = 57_000;      // stay under maxDuration so we can still answer cleanly
 const WAKE_BUDGET_MS = 30_000;       // how long we are willing to wait for a sleeping backend before the real call
 const WARM_FOR_MS = 45_000;          // after a healthy answer, skip the wake check for this long
